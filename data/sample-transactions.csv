@@ -1,0 +1,7 @@
+date,type,amount,description,merchant,category,source_ref
+2026-11-22,expense,499,Subscription,Netflix,Entertainment,TX001
+2026-12-20,income,10000,Monthly allowance,,Income,TX002
+2026-12-21,expense,150,Lunch,Canteen,Food,TX003
+2026-12-22,expense,499,Subscription,Netflix,Entertainment,TX004
+2026-12-23,expense,200,Petrol,Fuel Station,Transport,TX005
+2026-12-23,expense,200,Petrol,Fuel Station,Transport,TX006
