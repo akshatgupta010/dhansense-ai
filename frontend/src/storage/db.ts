@@ -1,4 +1,4 @@
-import Dexie from 'dexie'
+import Dexie, { liveQuery } from 'dexie'
 import type { EntityTable } from 'dexie'
 import { indiaBusinessDate } from '../domain/dates'
 import { calculateLedger, openingChanged } from '../domain/ledger'
@@ -204,7 +204,22 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
+  function readSnapshot(): Promise<FinancialSnapshot> {
+    return db.transaction('r', [db.profile, db.transactions, db.obligations, db.reviews], async () => {
+      const [profile, transactions, obligations, reviews] = await Promise.all([
+        db.profile.get(profileId),
+        db.transactions.toArray(),
+        db.obligations.toArray(),
+        db.reviews.toArray(),
+      ])
+
+      return { profile: profile ?? null, transactions, obligations, reviews }
+    })
+  }
+
   return {
+    readSnapshot,
+    snapshots: liveQuery(readSnapshot),
     saveProfile,
     saveObligation,
     deleteObligation,
@@ -217,18 +232,6 @@ export function createFinancialStorage(dataset: Dataset) {
     },
     async deleteTransaction(previous: Transaction) {
       await changeTransaction(previous, null)
-    },
-    readSnapshot(): Promise<FinancialSnapshot> {
-      return db.transaction('r', [db.profile, db.transactions, db.obligations, db.reviews], async () => {
-        const [profile, transactions, obligations, reviews] = await Promise.all([
-          db.profile.get(profileId),
-          db.transactions.toArray(),
-          db.obligations.toArray(),
-          db.reviews.toArray(),
-        ])
-
-        return { profile: profile ?? null, transactions, obligations, reviews }
-      })
     },
     close() {
       db.close()

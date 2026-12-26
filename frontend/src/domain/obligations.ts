@@ -1,5 +1,5 @@
 import { isCalendarDate } from './dates'
-import type { FinancialProfile, Obligation, Transaction } from './records'
+import type { Obligation, PlanningSnapshot, Transaction } from './records'
 
 export function matchesPayment(bill: Obligation, payment: Transaction, today: string) {
   return payment.type === 'expense'
@@ -8,20 +8,14 @@ export function matchesPayment(bill: Obligation, payment: Transaction, today: st
     && payment.date <= today
 }
 
-interface BillSnapshot {
-  profile: FinancialProfile | null
-  transactions: readonly Transaction[]
-  obligations: readonly Obligation[]
-}
-
-export function eligibleExpenses(bill: Obligation, snapshot: BillSnapshot, today: string) {
+export function eligibleExpenses(bill: Obligation, snapshot: PlanningSnapshot, today: string) {
   const used = new Set(snapshot.obligations.map((item) => item.paymentTransactionId))
   return snapshot.transactions.filter((row) =>
     !used.has(row.id) && matchesPayment(bill, row, today),
   ).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))
 }
 
-export function calculateObligations(snapshot: BillSnapshot, today: string) {
+export function calculateObligations(snapshot: PlanningSnapshot, today: string) {
   if (!isCalendarDate(today)) throw new RangeError('Invalid business date')
   const payments = new Map(snapshot.transactions.map((row) => [row.id, row]))
   const nextIncome = snapshot.profile?.nextIncomeDate

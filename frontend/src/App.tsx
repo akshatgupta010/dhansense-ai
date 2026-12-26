@@ -21,17 +21,21 @@ function App() {
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
-    let active = true
-    storage.readSnapshot().then((data) => {
-      if (active) setSnapshot(data)
-    }).catch(() => {
-      if (active) setFailure('Could not read this browser’s local data. Check storage permissions and retry.')
+    // Keep the Overview current across tabs without changing an editor's
+    // original snapshot while the user is reviewing a write.
+    if (editor) return
+    const subscription = storage.snapshots.subscribe({
+      next: setSnapshot,
+      error: () => setFailure('Could not read this browser’s local data. Check storage permissions and retry.'),
     })
+    return () => subscription.unsubscribe()
+  }, [editor])
+
+  useEffect(() => {
     const checkDate = () => setToday(indiaBusinessDate(new Date()))
     const timer = window.setInterval(checkDate, 30000)
     window.addEventListener('focus', checkDate)
     return () => {
-      active = false
       window.clearInterval(timer)
       window.removeEventListener('focus', checkDate)
     }
@@ -43,9 +47,15 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [notice])
 
+  async function refreshSnapshot() {
+    const latest = await storage.readSnapshot()
+    setToday(indiaBusinessDate(new Date()))
+    setSnapshot(latest)
+  }
+
   async function refreshAfterCommit(message: string) {
     try {
-      setSnapshot(await storage.readSnapshot())
+      await refreshSnapshot()
       setNotice(message)
     } catch {
       setFailure('Your change was saved, but the ledger could not refresh. Reload instead of saving again.')
@@ -55,7 +65,7 @@ function App() {
 
   async function refreshAfterConflict() {
     try {
-      setSnapshot(await storage.readSnapshot())
+      await refreshSnapshot()
     } catch {
       setFailure('Could not refresh changed records. Reload to see the latest bills and transactions.')
     }
@@ -91,7 +101,7 @@ function App() {
             <button className="secondary" onClick={() => window.location.reload()}>Reload</button>
           </div>
         ) : snapshot ? (
-          <LedgerView snapshot={snapshot} today={today} open={setEditor} />
+          <LedgerView snapshot={snapshot} today={today} open={setEditor} refreshSnapshot={refreshSnapshot} />
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
       </main>

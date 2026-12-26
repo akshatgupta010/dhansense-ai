@@ -86,3 +86,9 @@ export type FinancialProfile = z.infer<ReturnType<typeof financialProfileSchema>
 export type Transaction = z.infer<ReturnType<typeof transactionSchema>>
 export type Obligation = z.infer<typeof obligationSchema>
 export type FindingReview = z.infer<typeof findingReviewSchema>
+
+export interface PlanningSnapshot {
+  profile: FinancialProfile | null
+  transactions: readonly Transaction[]
+  obligations: readonly Obligation[]
+}
