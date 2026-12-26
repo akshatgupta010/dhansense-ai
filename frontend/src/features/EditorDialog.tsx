@@ -36,6 +36,9 @@ interface DialogProps {
   errors: Errors
   danger?: boolean
   stale?: boolean
+  className?: string
+  disableSubmit?: boolean
+  busyLabel?: string
   onClose: () => void
   onBack?: () => void
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
@@ -43,9 +46,10 @@ interface DialogProps {
 }
 
 export function EditorDialog({
-  title, action, busy, errors, danger, stale, onClose, onBack, onSubmit, children,
+  title, action, busy, errors, danger, stale, className, disableSubmit, busyLabel, onClose, onBack, onSubmit, children,
 }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const hasBack = !!onBack
   useEffect(() => {
     const element = dialog.current!
     element.showModal()
@@ -55,11 +59,11 @@ export function EditorDialog({
   useEffect(() => {
     const invalid = dialog.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
     if (invalid) invalid.focus()
-    else if (onBack) dialog.current?.scrollTo(0, 0)
-  }, [errors, onBack])
+    else if (hasBack) dialog.current?.scrollTo(0, 0)
+  }, [errors, hasBack])
 
   return (
-    <dialog ref={dialog} aria-labelledby="editor-title" onCancel={(event) => {
+    <dialog ref={dialog} className={className} aria-labelledby="editor-title" onCancel={(event) => {
       event.preventDefault()
       if (!busy) onClose()
     }}>
@@ -74,8 +78,8 @@ export function EditorDialog({
           <button type="button" className="secondary" disabled={busy} onClick={onBack ?? onClose}>
             {onBack ? 'Back' : 'Cancel'}
           </button>
-          <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy || stale}>
-            {busy ? 'Saving…' : action}
+          <button type="submit" className={danger ? 'danger' : 'primary'} disabled={busy || stale || disableSubmit}>
+            {busy ? busyLabel ?? 'Saving…' : action}
           </button>
         </div>
       </form>

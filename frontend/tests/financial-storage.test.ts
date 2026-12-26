@@ -1,9 +1,12 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFinancialStorage, StaleRecordError } from '../src/storage/db'
 import { calculateLedger } from '../src/domain/ledger'
 import { calculateObligations } from '../src/domain/obligations'
+import { csvHeader, parseCsv } from '../src/ingestion/csv'
+import { reviewCsv } from '../src/ingestion/review'
+import type { ReviewedRow } from '../src/ingestion/review'
 import type { Dataset } from '../src/storage/db'
 
 const databases: Record<Dataset, string> = {
@@ -292,6 +295,84 @@ describe('obligations and settlement', () => {
     await db.saveObligation(null, rent)
     const before = await db.readSnapshot()
     await expect(db.settleObligation(before.obligations[0], payment)).rejects.toThrow(RangeError)
+    expect(await db.readSnapshot()).toEqual(before)
+  })
+})
+
+describe('CSV batch writes', () => {
+  const row = '2025-12-21,expense,500,Books,,,TX01'
+  const secondRow = '2025-12-22,refund,50,Refund,,,TX02'
+  const today = '2025-12-26'
+  const file = (...rows: string[]) => new Blob([[csvHeader, ...rows].join('\n')])
+  const keys = (rows: ReviewedRow[]) => new Set(rows.map((item) => item.draft.provenance.importRowKey))
+
+  it('imports selected rows only, preserves profile settings and skips exact repeats after edits', async () => {
+    const db = openStorage('demo')
+    await db.saveProfile({ ...opening, reservePaise: 7000 }, null)
+    const drafts = await parseCsv(file(row, secondRow, row.replace('500', '-1')))
+    const preview = reviewCsv(drafts, [], today)
+    await expect(db.importCsv(preview, keys(preview))).rejects.toThrow()
+    expect((await db.readSnapshot()).transactions).toHaveLength(0)
+    expect(await db.importCsv(preview, keys(preview.slice(0, 1)))).toEqual({ saved: 1, skipped: 2 })
+    const after = await db.readSnapshot()
+    expect(after.profile).toMatchObject({ ...opening, reservePaise: 7000 })
+    expect(after.transactions[0]).toMatchObject({ source: 'csv', sourceRef: 'TX01', amountPaise: 50000 })
+    await db.editTransaction(after.transactions[0], { ...expense, amountPaise: 45000 })
+    const current = await db.readSnapshot()
+    expect(reviewCsv(drafts, current.transactions, today).map((item) => item.status)).toEqual(['repeat', 'ready', 'invalid'])
+    expect((await openStorage('personal').readSnapshot()).transactions).toHaveLength(0)
+    await db.deleteTransaction(current.transactions[0])
+    expect(reviewCsv(drafts, (await db.readSnapshot()).transactions, today)[0].status).toBe('ready')
+  })
+
+  it('checks scoped references against the original file even after corrections', async () => {
+    const db = openStorage('personal')
+    const drafts = await parseCsv(file(row), 'Wallet')
+    drafts[0].fields.amount = '555'
+    const preview = reviewCsv(drafts, [], today)
+    await db.importCsv(preview, keys(preview))
+    const { transactions } = await db.readSnapshot()
+    expect(transactions[0].amountPaise).toBe(55500)
+    const overlap = await parseCsv(file(secondRow, row), 'Wallet')
+    expect(reviewCsv(overlap, transactions, today)[1].status).toBe('repeat')
+    const conflict = await parseCsv(file(row.replace('500', '400')), 'Wallet')
+    expect(reviewCsv(conflict, transactions, today)[0].status).toBe('conflict')
+    const other = await parseCsv(file(secondRow, row), 'Other')
+    expect(reviewCsv(other, transactions, today)[1].status).toBe('ready')
+  })
+
+  it('serializes concurrent imports and invalidates previously approved match evidence', async () => {
+    const first = openStorage('personal')
+    const second = openStorage('personal')
+    const drafts = await parseCsv(file(row, secondRow))
+    const preview = reviewCsv(drafts, [], today)
+    await first.addTransaction(expense)
+    await expect(second.importCsv(preview, keys(preview))).rejects.toBeInstanceOf(StaleRecordError)
+    const current = await first.readSnapshot()
+    const overlap = reviewCsv(drafts, current.transactions, today)
+    await first.editTransaction(current.transactions[0], { ...expense, description: 'Changed' })
+    await expect(second.importCsv(overlap, keys(overlap))).rejects.toBeInstanceOf(StaleRecordError)
+    const refreshed = reviewCsv(drafts, (await second.readSnapshot()).transactions, today)
+    const attempts = await Promise.allSettled([first.importCsv(refreshed, keys(refreshed)), second.importCsv(refreshed, keys(refreshed))])
+    expect(attempts.filter((attempt) => attempt.status === 'fulfilled')).toHaveLength(1)
+    expect((await first.readSnapshot()).transactions).toHaveLength(3)
+  })
+
+  it('does not leave partial data or advance timestamps on overflow or a unique index failure', async () => {
+    const db = openStorage('personal')
+    await db.saveProfile(opening, null)
+    const before = await db.readSnapshot()
+    const huge = await parseCsv(file(row, '2025-12-21,income,90071992547409.91,Too large,,,'))
+    const preview = reviewCsv(huge, [], today)
+    await expect(db.importCsv(preview, keys(preview))).rejects.toThrow(RangeError)
+    const valid = reviewCsv(await parseCsv(file(row, secondRow)), [], today)
+    // Force the second insert to fail after the first one has been accepted.
+    const ids = vi.spyOn(crypto, 'randomUUID').mockReturnValue(anotherId)
+    try {
+      await expect(db.importCsv(valid, keys(valid))).rejects.toMatchObject({ name: 'BulkError' })
+    } finally {
+      ids.mockRestore()
+    }
     expect(await db.readSnapshot()).toEqual(before)
   })
 })

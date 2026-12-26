@@ -4,6 +4,7 @@ import { indiaBusinessDate } from './domain/dates'
 import { createFinancialStorage } from './storage/db'
 import type { FinancialSnapshot } from './storage/db'
 import { LedgerView } from './features/LedgerView'
+import { CsvImport } from './features/CsvImport'
 import { LedgerEditor } from './features/LedgerEditor'
 import type { Editor } from './features/LedgerEditor'
 import { ObligationEditor } from './features/ObligationEditor'
@@ -16,7 +17,7 @@ const storage = createFinancialStorage('personal')
 function App() {
   const [today, setToday] = useState(() => indiaBusinessDate(new Date()))
   const [snapshot, setSnapshot] = useState<FinancialSnapshot | null>(null)
-  const [editor, setEditor] = useState<Editor | BillAction | null>(null)
+  const [editor, setEditor] = useState<Editor | BillAction | { kind: 'csv' } | null>(null)
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -105,7 +106,11 @@ function App() {
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
       </main>
-      {snapshot && editor && (editor.kind === 'obligation' ? (
+      {editor?.kind === 'csv' && (
+        <CsvImport storage={storage} today={today}
+          onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} />
+      )}
+      {snapshot && editor && editor.kind !== 'csv' && (editor.kind === 'obligation' ? (
         <ObligationEditor editor={editor} today={today} snapshot={snapshot} storage={storage}
           onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} onConflict={refreshAfterConflict} />
       ) : (

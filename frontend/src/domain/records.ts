@@ -38,15 +38,23 @@ export function financialProfileSchema(today: string) {
   )
 }
 
-export function transactionSchema(today: string) {
+export function transactionFieldsSchema(today: string) {
   return z.strictObject({
-    id: z.uuid(),
     date: throughBusinessDate(today),
     type: z.enum(['income', 'expense', 'refund', 'transfer_in', 'transfer_out']),
     amountPaise: positivePaise,
     description: description.optional(),
     merchant: label.optional(),
     category: label.optional(),
+  }).refine(
+    (record) => record.description !== undefined || record.category !== undefined,
+    { message: 'Provide a description or category', path: ['description'] },
+  )
+}
+
+export function transactionSchema(today: string) {
+  return transactionFieldsSchema(today).safeExtend({
+    id: z.uuid(),
     source: z.enum(['manual', 'csv', 'ai_text', 'ai_voice', 'demo']),
     importRowKey: key.optional(),
     sourceRef: key.optional(),
@@ -55,9 +63,6 @@ export function transactionSchema(today: string) {
     createdAt: timestamp,
     updatedAt: timestamp,
   }).refine(
-    (record) => record.description !== undefined || record.category !== undefined,
-    { message: 'Provide a description or category', path: ['description'] },
-  ).refine(
     ({ source, importRowKey, sourceRef, sourceRefKey, originalRowKey }) =>
       source === 'csv' || [importRowKey, sourceRef, sourceRefKey, originalRowKey].every(
         (value) => value === undefined,

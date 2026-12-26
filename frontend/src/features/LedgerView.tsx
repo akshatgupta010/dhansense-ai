@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, ListFilter,
-  Pencil, ReceiptText, RotateCcw, Search, Trash2, Wallet,
+  FileUp, Pencil, ReceiptText, RotateCcw, Search, Trash2, Wallet,
 } from 'lucide-react'
 import { calculateLedger, isInflow } from '../domain/ledger'
 import type { FinancialSnapshot } from '../storage/db'
@@ -14,7 +14,7 @@ import { displayDate, displayTime, money, typeLabels } from './format'
 interface Props {
   snapshot: FinancialSnapshot
   today: string
-  open: (editor: Editor | BillAction) => void
+  open: (editor: Editor | BillAction | { kind: 'csv' }) => void
   refreshSnapshot: () => Promise<void>
 }
 
@@ -85,7 +85,12 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot }: Props) {
       <ObligationsPanel snapshot={snapshot} today={today} open={open} />
       <section className="panel history">
         <div className="section-heading">
-          <h2>Transactions</h2>
+          <div className="section-heading transaction-heading">
+            <h2>Transactions</h2>
+            <button className="secondary" onClick={() => open({ kind: 'csv' })}>
+              <FileUp size={16} /> Import CSV
+            </button>
+          </div>
           <div className="tools">
             <label className="search">
               <Search size={17} />

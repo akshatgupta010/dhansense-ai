@@ -5,6 +5,8 @@ import { calculateLedger, openingChanged } from '../domain/ledger'
 import { matchesPayment } from '../domain/obligations'
 import { financialProfileSchema, obligationSchema, profileId, transactionSchema } from '../domain/records'
 import type { FinancialProfile, FindingReview, Obligation, Transaction } from '../domain/records'
+import { reviewCsv, selectable } from '../ingestion/review'
+import type { ReviewedRow } from '../ingestion/review'
 
 const databaseNames = {
   personal: 'dhansense-personal',
@@ -136,6 +138,37 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
+  async function importCsv(preview: readonly ReviewedRow[], selected: ReadonlySet<string>) {
+    const approved = new Set(selected)
+    if (approved.size === 0) throw new Error('Select at least one transaction.')
+    return db.transaction('rw', db.profile, db.transactions, async () => {
+      const today = indiaBusinessDate(new Date())
+      const profile = await db.profile.get(profileId)
+      const existing = await db.transactions.toArray()
+      const updatedAt = revision(profile?.updatedAt)
+      const schema = transactionSchema(today)
+      const checked = reviewCsv(preview.map((row) => row.draft), existing, today)
+      const batch: Transaction[] = []
+      for (const [index, row] of checked.entries()) {
+        const { provenance } = row.draft
+        if (!approved.has(provenance.importRowKey)) continue
+        const previous = preview[index]
+        if (!selectable(row) || row.status !== previous.status || row.evidence !== previous.evidence) {
+          throw new StaleRecordError()
+        }
+        batch.push(schema.parse({
+          ...row.fields, ...provenance, source: 'csv', id: crypto.randomUUID(),
+          createdAt: updatedAt, updatedAt,
+        }))
+      }
+      if (batch.length !== approved.size) throw new StaleRecordError()
+      calculateLedger(profile ?? null, [...existing, ...batch], today)
+      await db.transactions.bulkAdd(batch)
+      await db.profile.put({ ...profile, id: profileId, updatedAt, ledgerUpdatedAt: updatedAt })
+      return { saved: batch.length, skipped: preview.length - batch.length }
+    })
+  }
+
   async function currentObligation(previous: Obligation) {
     const bill = await db.obligations.get(previous.id)
     if (!bill || bill.updatedAt !== previous.updatedAt) throw new StaleRecordError()
@@ -218,6 +251,8 @@ export function createFinancialStorage(dataset: Dataset) {
   }
 
   return {
+    dataset,
+    importCsv,
     readSnapshot,
     snapshots: liveQuery(readSnapshot),
     saveProfile,
