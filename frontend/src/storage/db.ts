@@ -2,7 +2,8 @@ import Dexie from 'dexie'
 import type { EntityTable } from 'dexie'
 import { indiaBusinessDate } from '../domain/dates'
 import { calculateLedger, openingChanged } from '../domain/ledger'
-import { financialProfileSchema, profileId, transactionSchema } from '../domain/records'
+import { matchesPayment } from '../domain/obligations'
+import { financialProfileSchema, obligationSchema, profileId, transactionSchema } from '../domain/records'
 import type { FinancialProfile, FindingReview, Obligation, Transaction } from '../domain/records'
 
 const databaseNames = {
@@ -13,6 +14,10 @@ const databaseNames = {
 export type Dataset = keyof typeof databaseNames
 
 export type ProfileInput = Omit<FinancialProfile, 'id' | 'updatedAt' | 'ledgerUpdatedAt'>
+export type ObligationInput = Pick<Obligation, 'label' | 'amountPaise' | 'dueDate'>
+export type Settlement =
+  | { kind: 'existing'; expense: Transaction }
+  | { kind: 'new'; date: string; description: string }
 export type TransactionInput = Pick<Transaction,
   'amountPaise' | 'type' | 'date' | 'description' | 'category' | 'merchant'
 >
@@ -89,19 +94,20 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
-  async function changeTransaction(previous: Transaction | null, input: TransactionInput | null) {
-    await db.transaction('rw', db.transactions, db.profile, db.obligations, async () => {
+  function changeTransaction(previous: Transaction | null, input: TransactionInput | null) {
+    return db.transaction('rw', db.transactions, db.profile, db.obligations, async () => {
       const today = indiaBusinessDate(new Date())
       const profile = await db.profile.get(profileId)
       const updatedAt = revision(profile?.updatedAt)
       const current = previous ? await db.transactions.get(previous.id) : undefined
       if (previous && current?.updatedAt !== previous.updatedAt) throw new StaleRecordError()
+      const id = current?.id ?? crypto.randomUUID()
 
       if (input) {
         const { date, type, amountPaise, description, category, merchant } = input
         const row = transactionSchema(today).parse({
           ...current,
-          id: current?.id ?? crypto.randomUUID(),
+          id,
           createdAt: current?.createdAt ?? updatedAt,
           updatedAt,
           source: current?.source ?? 'manual',
@@ -116,26 +122,101 @@ export function createFinancialStorage(dataset: Dataset) {
       if (current) {
         const linked = await db.obligations.where('paymentTransactionId').equals(current.id).first()
         if (linked && (input?.type !== 'expense' || input.amountPaise !== linked.amountPaise)) {
-          await db.obligations.update(linked.id, { paymentTransactionId: undefined, updatedAt })
+          await db.obligations.update(linked.id, {
+            paymentTransactionId: undefined,
+            updatedAt: revision(linked.updatedAt),
+          })
         }
       }
 
       // Abort the entire transaction, including link repairs, on overflow.
       calculateLedger(profile ?? null, await db.transactions.toArray(), today)
       await db.profile.put({ ...profile, id: profileId, updatedAt, ledgerUpdatedAt: updatedAt })
+      return id
+    })
+  }
+
+  async function currentObligation(previous: Obligation) {
+    const bill = await db.obligations.get(previous.id)
+    if (!bill || bill.updatedAt !== previous.updatedAt) throw new StaleRecordError()
+    return bill
+  }
+
+  async function hasValidPayment(bill: Obligation) {
+    if (!bill.paymentTransactionId) return false
+    const expense = await db.transactions.get(bill.paymentTransactionId)
+    return expense !== undefined && matchesPayment(bill, expense, indiaBusinessDate(new Date()))
+  }
+
+  async function saveObligation(previous: Obligation | null, input: ObligationInput) {
+    await db.transaction('rw', db.obligations, db.transactions, async () => {
+      const current = previous ? await currentObligation(previous) : null
+      const updatedAt = revision(current?.updatedAt)
+      const bill = obligationSchema.parse({
+        id: current?.id ?? crypto.randomUUID(),
+        createdAt: current?.createdAt ?? updatedAt,
+        updatedAt,
+        label: input.label.trim(),
+        amountPaise: input.amountPaise,
+        dueDate: input.dueDate,
+      })
+      if (current && current.amountPaise === bill.amountPaise && await hasValidPayment(current)) {
+        bill.paymentTransactionId = current.paymentTransactionId
+      }
+      if (current) await db.obligations.put(bill)
+      else await db.obligations.add(bill)
+    })
+  }
+
+  async function deleteObligation(previous: Obligation) {
+    await db.transaction('rw', db.obligations, async () => {
+      const bill = await currentObligation(previous)
+      await db.obligations.delete(bill.id)
+    })
+  }
+
+  async function settleObligation(previous: Obligation, payment: Settlement) {
+    await db.transaction('rw', db.obligations, db.transactions, db.profile, async () => {
+      const bill = await currentObligation(previous)
+      if (await hasValidPayment(bill)) throw new StaleRecordError()
+
+      let paymentTransactionId: string
+      if (payment.kind === 'existing') {
+        const expense = await db.transactions.get(payment.expense.id)
+        if (!expense || expense.updatedAt !== payment.expense.updatedAt) throw new StaleRecordError()
+        const today = indiaBusinessDate(new Date())
+        if (!matchesPayment(bill, expense, today)) {
+          throw new RangeError('Choose a completed expense for the exact bill amount.')
+        }
+        const linked = await db.obligations.where('paymentTransactionId').equals(expense.id).first()
+        if (linked) throw new StaleRecordError()
+        paymentTransactionId = expense.id
+      } else {
+        // Dexie nests this ledger write in the settlement transaction. Both commit or neither does.
+        paymentTransactionId = await changeTransaction(null, {
+          type: 'expense',
+          amountPaise: bill.amountPaise,
+          date: payment.date,
+          description: payment.description.trim(),
+        })
+      }
+      await db.obligations.update(bill.id, { paymentTransactionId, updatedAt: revision(bill.updatedAt) })
     })
   }
 
   return {
     saveProfile,
-    addTransaction(input: TransactionInput) {
-      return changeTransaction(null, input)
+    saveObligation,
+    deleteObligation,
+    settleObligation,
+    async addTransaction(input: TransactionInput) {
+      await changeTransaction(null, input)
     },
-    editTransaction(previous: Transaction, input: TransactionInput) {
-      return changeTransaction(previous, input)
+    async editTransaction(previous: Transaction, input: TransactionInput) {
+      await changeTransaction(previous, input)
     },
-    deleteTransaction(previous: Transaction) {
-      return changeTransaction(previous, null)
+    async deleteTransaction(previous: Transaction) {
+      await changeTransaction(previous, null)
     },
     readSnapshot(): Promise<FinancialSnapshot> {
       return db.transaction('r', [db.profile, db.transactions, db.obligations, db.reviews], async () => {

@@ -3,6 +3,7 @@ import Dexie from 'dexie'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createFinancialStorage, StaleRecordError } from '../src/storage/db'
 import { calculateLedger } from '../src/domain/ledger'
+import { calculateObligations } from '../src/domain/obligations'
 import type { Dataset } from '../src/storage/db'
 
 const databases: Record<Dataset, string> = {
@@ -135,6 +136,163 @@ describe('ledger writes', () => {
     else if (change === 'type') await db.editTransaction(row, { ...expense, type: 'refund' })
     else await db.editTransaction(row, { ...expense, amountPaise: 1 })
     expect((await db.readSnapshot()).obligations[0].paymentTransactionId).toBeUndefined()
+  })
+})
+
+describe('obligations and settlement', () => {
+  const rent = { label: 'Rent', amountPaise: 400000, dueDate: '2025-12-25' }
+  const payment = { kind: 'new', date: '2025-12-23', description: 'December rent' } as const
+  const today = '2025-12-26'
+  const profile = { ...opening, openingBalancePaise: 1000000, nextIncomeDate: '2026-01-01' }
+
+  it('records one payment, persists the link and reopens the bill on expense deletion (AC-10)', async () => {
+    const db = openStorage('personal')
+    await db.saveProfile(profile, null)
+    await db.saveObligation(null, rent)
+    const pending = await db.readSnapshot()
+    expect(calculateObligations(pending, today).horizon?.totalPaise).toBe(400000)
+    await db.settleObligation(pending.obligations[0], payment)
+    db.close()
+    const reopened = openStorage('personal')
+    const paid = await reopened.readSnapshot()
+    expect(paid.transactions).toHaveLength(1)
+    expect(paid.transactions[0]).toMatchObject({ type: 'expense', amountPaise: 400000, date: payment.date })
+    expect(paid.obligations[0].paymentTransactionId).toBe(paid.transactions[0].id)
+    expect(calculateLedger(paid.profile, paid.transactions, today).balancePaise).toBe(600000)
+    expect(calculateObligations(paid, today).horizon?.totalPaise).toBe(0)
+    expect(paid.profile?.ledgerUpdatedAt).not.toBe(pending.profile?.ledgerUpdatedAt)
+    await reopened.deleteTransaction(paid.transactions[0])
+    const restored = await reopened.readSnapshot()
+    expect(calculateLedger(restored.profile, restored.transactions, today).balancePaise).toBe(1000000)
+    expect(calculateObligations(restored, today).horizon?.totalPaise).toBe(400000)
+  })
+
+  it('links without spending twice, preserves compatible edits, and keeps cash history on bill deletion', async () => {
+    const db = openStorage('personal')
+    await db.saveProfile(profile, null)
+    await db.addTransaction({ ...expense, amountPaise: rent.amountPaise })
+    await db.saveObligation(null, rent)
+    const before = await db.readSnapshot()
+    const link = { kind: 'existing', expense: before.transactions[0] } as const
+    await db.settleObligation(before.obligations[0], link)
+    const linked = await db.readSnapshot()
+    expect(linked.profile).toEqual(before.profile)
+    expect(linked.transactions).toEqual(before.transactions)
+    expect(calculateLedger(linked.profile, linked.transactions, today).balancePaise).toBe(600000)
+    await db.saveObligation(linked.obligations[0], { ...rent, label: 'Hostel', dueDate: today })
+    const edited = (await db.readSnapshot()).obligations[0]
+    expect(edited.paymentTransactionId).toBe(link.expense.id)
+    expect(edited.createdAt).toBe(before.obligations[0].createdAt)
+    await db.saveObligation(edited, { ...rent, amountPaise: 350000 })
+    const pending = (await db.readSnapshot()).obligations[0]
+    expect(pending.paymentTransactionId).toBeUndefined()
+    await db.saveObligation(pending, rent)
+    await db.settleObligation((await db.readSnapshot()).obligations[0], link)
+    await db.deleteObligation((await db.readSnapshot()).obligations[0])
+    expect(await db.readSnapshot()).toEqual({ ...before, obligations: [] })
+  })
+
+  it('handles missing profile and rejects invalid or stale bill edits and deletes', async () => {
+    const db = openStorage('personal')
+    await expect(db.saveObligation(null, { ...rent, label: ' ' })).rejects.toThrow()
+    await expect(db.saveObligation(null, { ...rent, amountPaise: 0 })).rejects.toThrow()
+    await expect(db.saveObligation(null, { ...rent, dueDate: '2025-02-29' })).rejects.toThrow()
+    await db.saveObligation(null, { ...rent, dueDate: '2099-01-01' })
+    const first = await db.readSnapshot()
+    expect(first.profile).toBeNull()
+    expect(first.obligations).toHaveLength(1)
+    await db.saveObligation(first.obligations[0], rent)
+    await expect(db.deleteObligation(first.obligations[0])).rejects.toBeInstanceOf(StaleRecordError)
+    await expect(db.saveObligation(first.obligations[0], rent)).rejects.toBeInstanceOf(StaleRecordError)
+    const current = (await db.readSnapshot()).obligations[0]
+    await db.deleteObligation(current)
+    await expect(db.settleObligation(current, payment)).rejects.toBeInstanceOf(StaleRecordError)
+    expect((await db.readSnapshot()).transactions).toHaveLength(0)
+  })
+
+  it('rejects invalid payments and stale expense selections without partial writes', async () => {
+    const db = openStorage('personal')
+    await db.saveObligation(null, rent)
+    await db.addTransaction(expense)
+    await db.addTransaction({ ...expense, type: 'income', amountPaise: rent.amountPaise })
+    const before = await db.readSnapshot()
+    const due = before.obligations[0]
+    for (const row of before.transactions) {
+      await expect(db.settleObligation(due, { kind: 'existing', expense: row })).rejects.toThrow(/exact bill/)
+    }
+    await expect(db.settleObligation(due, { ...payment, date: '9999-12-31' })).rejects.toThrow()
+    expect(await db.readSnapshot()).toEqual(before)
+    const row = before.transactions[0]
+    await db.editTransaction(row, { ...expense, amountPaise: rent.amountPaise })
+    await expect(db.settleObligation(due, { kind: 'existing', expense: row })).rejects.toBeInstanceOf(StaleRecordError)
+  })
+
+  it('checks the selected dataset and permits historical expenses without deducting them again', async () => {
+    const personal = openStorage('personal')
+    const demo = openStorage('demo')
+    const historical = { ...expense, amountPaise: rent.amountPaise, date: '2025-12-19' }
+    await personal.saveProfile(profile, null)
+    await personal.saveObligation(null, rent)
+    const due = (await personal.readSnapshot()).obligations[0]
+    await demo.addTransaction(historical)
+    const foreign = (await demo.readSnapshot()).transactions[0]
+    await expect(personal.settleObligation(due, { kind: 'existing', expense: foreign }))
+      .rejects.toBeInstanceOf(StaleRecordError)
+    await personal.addTransaction(historical)
+    const local = (await personal.readSnapshot()).transactions[0]
+    await personal.settleObligation(due, { kind: 'existing', expense: local })
+    const after = await personal.readSnapshot()
+    expect(after.obligations[0].paymentTransactionId).toBe(local.id)
+    expect(calculateLedger(after.profile, after.transactions, today).balancePaise).toBe(1000000)
+  })
+
+  it('can reconcile an old dangling payment reference with a valid expense', async () => {
+    const db = openStorage('demo')
+    await db.addTransaction(expense)
+    const writer = await openFixtureWriter('demo')
+    await writer.table('obligations').add({ ...bill, amountPaise: expense.amountPaise, paymentTransactionId: anotherId })
+    const before = await db.readSnapshot()
+    await db.settleObligation(before.obligations[0], { kind: 'existing', expense: before.transactions[0] })
+    const after = await db.readSnapshot()
+    expect(after.obligations[0].paymentTransactionId).toBe(before.transactions[0].id)
+    expect(after.transactions).toEqual(before.transactions)
+  })
+
+  it('serializes concurrent new payments and competing links across two tabs', async () => {
+    const first = openStorage('personal')
+    const second = openStorage('personal')
+    await first.saveObligation(null, rent)
+    const due = (await first.readSnapshot()).obligations[0]
+    const attempts = await Promise.allSettled([
+      first.settleObligation(due, payment), second.settleObligation(due, payment),
+    ])
+    expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const paid = await first.readSnapshot()
+    expect(paid.transactions).toHaveLength(1)
+    await first.saveObligation(null, { ...rent, label: 'Fees' })
+    const fees = (await first.readSnapshot()).obligations.find((item) => item.label === 'Fees')!
+    const link = { kind: 'existing', expense: paid.transactions[0] } as const
+    await expect(second.settleObligation(fees, link)).rejects.toBeInstanceOf(StaleRecordError)
+    await first.deleteObligation(paid.obligations[0])
+    await first.saveObligation(null, rent)
+    const [one, two] = (await first.readSnapshot()).obligations
+    const links = await Promise.allSettled([
+      first.settleObligation(one, link), second.settleObligation(two, link),
+    ])
+    expect(links.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const after = await first.readSnapshot()
+    expect(after.obligations.filter((item) => item.paymentTransactionId)).toHaveLength(1)
+    expect(after.transactions).toEqual(paid.transactions)
+  })
+
+  it('rolls back the expense if ledger validation fails during settlement (AC-24)', async () => {
+    const db = openStorage('personal')
+    await db.saveProfile(profile, null)
+    await db.addTransaction({ ...expense, amountPaise: Number.MAX_SAFE_INTEGER })
+    await db.saveObligation(null, rent)
+    const before = await db.readSnapshot()
+    await expect(db.settleObligation(before.obligations[0], payment)).rejects.toThrow(RangeError)
+    expect(await db.readSnapshot()).toEqual(before)
   })
 })
 

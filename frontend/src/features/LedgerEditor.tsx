@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { X } from 'lucide-react'
 import { ZodError } from 'zod'
 import { isCalendarDate } from '../domain/dates'
 import { openingChanged, previewOpening } from '../domain/ledger'
@@ -8,7 +7,9 @@ import { parseRupees } from '../domain/money'
 import type { FinancialProfile, Transaction } from '../domain/records'
 import { StaleRecordError } from '../storage/db'
 import type { createFinancialStorage, FinancialSnapshot, ProfileInput } from '../storage/db'
-import { displayDate, money, moneyInput, typeLabels } from './format'
+import { displayDate, money, typeLabels } from './format'
+import { EditorDialog, Field } from './EditorDialog'
+import type { Errors } from './EditorDialog'
 
 export type Editor =
   | { kind: 'profile' }
@@ -24,33 +25,8 @@ interface Props {
   onCommitted: (message: string) => Promise<void>
 }
 
-type Errors = Record<string, string>
 type Preview = ReturnType<typeof previewOpening> & {
   input: ProfileInput & { openingBalancePaise: number; balanceDate: string }
-}
-
-interface FieldProps {
-  name: string
-  label: string
-  errors: Errors
-  value?: string | number
-  kind?: 'money' | 'date' | 'text'
-  max?: string
-  maxLength?: number
-}
-
-function Field({ name, label, errors, value, kind = 'money', max, maxLength }: FieldProps) {
-  return (
-    <label className="field">
-      {label}
-      <input name={name} type={kind === 'date' ? 'date' : 'text'}
-        defaultValue={typeof value === 'number' ? moneyInput(value) : value}
-        max={max} maxLength={maxLength} aria-invalid={!!errors[name]}
-        inputMode={kind === 'money' ? 'decimal' : undefined}
-        placeholder={kind === 'money' ? '₹' : undefined} />
-      {errors[name] && <small role="alert">{errors[name]}</small>}
-    </label>
-  )
 }
 
 function ProfileFields({ profile, today, errors }: {
@@ -123,23 +99,12 @@ function OpeningReview({ preview }: { preview: Preview }) {
 }
 
 export function LedgerEditor({ editor, today, snapshot, storage, onClose, onCommitted }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [errors, setErrors] = useState<Errors>({})
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
   const { profile, transactions } = snapshot
-
-  useEffect(() => {
-    const element = dialog.current!
-    element.showModal()
-    return () => element.close()
-  }, [])
-
-  useEffect(() => {
-    const invalid = dialog.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
-    if (invalid) invalid.focus()
-    else if (preview) dialog.current?.scrollTo(0, 0)
-  }, [errors, preview])
+  const row = editor.kind === 'profile' ? undefined : editor.row
+  const linkedBill = row && snapshot.obligations.find((bill) => bill.paymentTransactionId === row.id)
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -233,34 +198,23 @@ export function LedgerEditor({ editor, today, snapshot, storage, onClose, onComm
   }
 
   return (
-    <dialog ref={dialog} aria-labelledby="editor-title" onCancel={(event) => {
-      event.preventDefault()
-      if (!busy) onClose()
-    }}>
-      <div className="section-heading">
-        <h2 id="editor-title">{title}</h2>
-        <button aria-label="Close" className="icon-button" disabled={busy} onClick={onClose}><X size={20} /></button>
+    <EditorDialog title={title} action={action} busy={busy} errors={errors}
+      danger={editor.kind === 'delete'} onClose={onClose} onSubmit={submit}
+      onBack={preview ? () => setPreview(null) : undefined}>
+      <div hidden={!!preview}>
+        {editor.kind === 'profile' && <ProfileFields profile={profile} today={today} errors={errors} />}
+        {editor.kind === 'transaction' && <TransactionFields row={editor.row} today={today} errors={errors} />}
+        {editor.kind === 'delete' && (
+          <p>Remove <strong>{editor.row.description || editor.row.category}</strong> for {money(editor.row.amountPaise)}
+            {' '}on {displayDate(editor.row.date)} from your records? This cannot be undone.</p>
+        )}
+        {linkedBill && (
+          <p className="warning">
+            {editor.kind === 'delete' ? 'Deleting this expense' : 'Changing the type or amount'} will reopen the bill “{linkedBill.label}”.
+          </p>
+        )}
       </div>
-      <form noValidate onSubmit={submit}>
-        <fieldset disabled={busy} hidden={!!preview}>
-          {editor.kind === 'profile' && <ProfileFields profile={profile} today={today} errors={errors} />}
-          {editor.kind === 'transaction' && <TransactionFields row={editor.row} today={today} errors={errors} />}
-          {editor.kind === 'delete' && (
-            <p>Remove <strong>{editor.row.description || editor.row.category}</strong> for {money(editor.row.amountPaise)}
-              {' '}on {displayDate(editor.row.date)} from your records? This cannot be undone.</p>
-          )}
-        </fieldset>
-        {preview && <OpeningReview preview={preview} />}
-        {errors.form && <p className="error" role="alert">{errors.form}</p>}
-        <div className="actions">
-          <button type="button" className="secondary" disabled={busy} onClick={preview ? () => setPreview(null) : onClose}>
-            {preview ? 'Back' : 'Cancel'}
-          </button>
-          <button type="submit" className={editor.kind === 'delete' ? 'danger' : 'primary'} disabled={busy}>
-            {busy ? 'Saving…' : action}
-          </button>
-        </div>
-      </form>
-    </dialog>
+      {preview && <OpeningReview preview={preview} />}
+    </EditorDialog>
   )
 }

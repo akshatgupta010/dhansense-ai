@@ -6,12 +6,14 @@ import {
 import { calculateLedger, isInflow } from '../domain/ledger'
 import type { FinancialSnapshot } from '../storage/db'
 import type { Editor } from './LedgerEditor'
+import type { BillAction } from './ObligationEditor'
+import { ObligationsPanel } from './ObligationsPanel'
 import { displayDate, displayTime, money, typeLabels } from './format'
 
 interface Props {
   snapshot: FinancialSnapshot
   today: string
-  open: (editor: Editor) => void
+  open: (editor: Editor | BillAction) => void
 }
 
 export function LedgerView({ snapshot, today, open }: Props) {
@@ -76,6 +78,7 @@ export function LedgerView({ snapshot, today, open }: Props) {
       {profile?.nextIncomeDate && profile.nextIncomeDate <= today && (
         <p className="warning"><CircleAlert size={18} />Update your next income date before planning ahead.</p>
       )}
+      <ObligationsPanel snapshot={snapshot} today={today} open={open} />
       <section className="panel history">
         <div className="section-heading">
           <h2>Transactions</h2>

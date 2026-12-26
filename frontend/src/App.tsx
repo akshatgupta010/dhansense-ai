@@ -6,6 +6,8 @@ import type { FinancialSnapshot } from './storage/db'
 import { LedgerView } from './features/LedgerView'
 import { LedgerEditor } from './features/LedgerEditor'
 import type { Editor } from './features/LedgerEditor'
+import { ObligationEditor } from './features/ObligationEditor'
+import type { BillAction } from './features/ObligationEditor'
 import { displayDate } from './features/format'
 import './App.css'
 
@@ -14,7 +16,7 @@ const storage = createFinancialStorage('personal')
 function App() {
   const [today, setToday] = useState(() => indiaBusinessDate(new Date()))
   const [snapshot, setSnapshot] = useState<FinancialSnapshot | null>(null)
-  const [editor, setEditor] = useState<Editor | null>(null)
+  const [editor, setEditor] = useState<Editor | BillAction | null>(null)
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -51,6 +53,14 @@ function App() {
     setEditor(null)
   }
 
+  async function refreshAfterConflict() {
+    try {
+      setSnapshot(await storage.readSnapshot())
+    } catch {
+      setFailure('Could not refresh changed records. Reload to see the latest bills and transactions.')
+    }
+  }
+
   const ready = snapshot !== null && !failure
   return (
     <>
@@ -85,10 +95,13 @@ function App() {
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
       </main>
-      {snapshot && editor && (
+      {snapshot && editor && (editor.kind === 'obligation' ? (
+        <ObligationEditor editor={editor} today={today} snapshot={snapshot} storage={storage}
+          onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} onConflict={refreshAfterConflict} />
+      ) : (
         <LedgerEditor editor={editor} today={today} snapshot={snapshot} storage={storage}
           onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} />
-      )}
+      ))}
       {notice && <div className="toast" role="status">{notice}</div>}
     </>
   )
