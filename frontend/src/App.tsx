@@ -1,120 +1,95 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useEffect, useState } from 'react'
+import { CalendarDays, Layers, Plus, ShieldCheck, UserRound } from 'lucide-react'
+import { indiaBusinessDate } from './domain/dates'
+import { createFinancialStorage } from './storage/db'
+import type { FinancialSnapshot } from './storage/db'
+import { LedgerView } from './features/LedgerView'
+import { LedgerEditor } from './features/LedgerEditor'
+import type { Editor } from './features/LedgerEditor'
+import { displayDate } from './features/format'
 import './App.css'
 
-function App() {
-  const [count, setCount] = useState(0)
+const storage = createFinancialStorage('personal')
 
+function App() {
+  const [today, setToday] = useState(() => indiaBusinessDate(new Date()))
+  const [snapshot, setSnapshot] = useState<FinancialSnapshot | null>(null)
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const [failure, setFailure] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    let active = true
+    storage.readSnapshot().then((data) => {
+      if (active) setSnapshot(data)
+    }).catch(() => {
+      if (active) setFailure('Could not read this browser’s local data. Check storage permissions and retry.')
+    })
+    const checkDate = () => setToday(indiaBusinessDate(new Date()))
+    const timer = window.setInterval(checkDate, 30000)
+    window.addEventListener('focus', checkDate)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', checkDate)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 3500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
+
+  async function refreshAfterCommit(message: string) {
+    try {
+      setSnapshot(await storage.readSnapshot())
+      setNotice(message)
+    } catch {
+      setFailure('Your change was saved, but the ledger could not refresh. Reload instead of saving again.')
+    }
+    setEditor(null)
+  }
+
+  const ready = snapshot !== null && !failure
   return (
     <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+      <header className="topbar">
+        <div className="shell">
+          <div className="brand"><span><Layers size={24} /></span>DhanSense<b>AI</b></div>
+          <div className="local"><ShieldCheck size={17} />Stored locally</div>
+          <button className="secondary" aria-label="Financial profile" disabled={!ready}
+            onClick={() => setEditor({ kind: 'profile' })}>
+            <UserRound size={17} /> <span className="full-label">Financial profile</span>
+            <span className="short-label">Profile</span>
+          </button>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
+      </header>
+      <main className="shell">
+        <div className="page-heading">
+          <div>
+            <h1>Overview</h1>
+            <span><CalendarDays size={16} />{displayDate(today)}</span>
+          </div>
+          <button className="primary" disabled={!ready} onClick={() => setEditor({ kind: 'transaction' })}>
+            <Plus size={19} /> Add transaction
+          </button>
         </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
+        {failure ? (
+          <div className="panel empty" role="alert">
+            <p>{failure}</p>
+            <button className="secondary" onClick={() => window.location.reload()}>Reload</button>
+          </div>
+        ) : snapshot ? (
+          <LedgerView snapshot={snapshot} today={today} open={setEditor} />
+        ) : <p role="status">Reading local records…</p>}
+        <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
+      </main>
+      {snapshot && editor && (
+        <LedgerEditor editor={editor} today={today} snapshot={snapshot} storage={storage}
+          onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} />
+      )}
+      {notice && <div className="toast" role="status">{notice}</div>}
     </>
   )
 }
