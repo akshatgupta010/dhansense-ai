@@ -237,6 +237,35 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
+  async function addAiTransactions(drafts: readonly TransactionInput[], source: 'ai_text' | 'ai_voice') {
+    if (drafts.length === 0) throw new Error('Select at least one transaction draft.')
+    return db.transaction('rw', db.profile, db.transactions, async () => {
+      const today = indiaBusinessDate(new Date())
+      const profile = await db.profile.get(profileId)
+      const existing = await db.transactions.toArray()
+      const updatedAt = revision(profile?.updatedAt)
+      const schema = transactionSchema(today)
+      const batch: Transaction[] = drafts.map((draft) =>
+        schema.parse({
+          date: draft.date,
+          type: draft.type,
+          amountPaise: draft.amountPaise,
+          description: draft.description,
+          category: draft.category,
+          merchant: draft.merchant,
+          source,
+          id: crypto.randomUUID(),
+          createdAt: updatedAt,
+          updatedAt,
+        }),
+      )
+      calculateLedger(profile ?? null, [...existing, ...batch], today)
+      await db.transactions.bulkAdd(batch)
+      await db.profile.put({ ...profile, id: profileId, updatedAt, ledgerUpdatedAt: updatedAt })
+      return batch.length
+    })
+  }
+
   function readSnapshot(): Promise<FinancialSnapshot> {
     return db.transaction('r', [db.profile, db.transactions, db.obligations, db.reviews], async () => {
       const [profile, transactions, obligations, reviews] = await Promise.all([
@@ -253,6 +282,7 @@ export function createFinancialStorage(dataset: Dataset) {
   return {
     dataset,
     importCsv,
+    addAiTransactions,
     readSnapshot,
     snapshots: liveQuery(readSnapshot),
     saveProfile,

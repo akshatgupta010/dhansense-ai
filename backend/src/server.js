@@ -1,28 +1,14 @@
-import express from "express";
-import cors from "cors";
-import helmet from "helmet";
-import dotenv from "dotenv";
+import 'dotenv/config'
+import { createApp } from './app.js'
+import { loadConfig } from './config.js'
 
-dotenv.config();
+const config = loadConfig(process.env)
+const app = createApp({ config })
 
-const app = express();
-
-app.use(helmet());
-app.use(cors({
-  origin: process.env.CLIENT_URL
-    || "http://localhost:5173"
-}));
-app.use(express.json({ limit: "100kb" }));
-
-app.get("/health", (req, res) => {
-  res.json({
-    status: "ok",
-    service: "DhanSense-AI"
-  });
-});
-
-const PORT = process.env.PORT || 5000;
-
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+app.listen(config.port, '0.0.0.0', () => {
+  console.log(JSON.stringify({
+    event: 'server_started',
+    port: config.port,
+    aiEnabled: config.aiEnabled,
+  }))
+})

@@ -8,7 +8,9 @@ import type { FinancialSnapshot } from '../storage/db'
 import type { Editor } from './LedgerEditor'
 import type { BillAction } from './ObligationEditor'
 import { ObligationsPanel } from './ObligationsPanel'
+import { SensePanel } from './SensePanel'
 import { SpendGuard } from './SpendGuard'
+import type { TransactionInput } from '../storage/db'
 import { displayDate, displayTime, money, typeLabels } from './format'
 
 interface Props {
@@ -16,9 +18,10 @@ interface Props {
   today: string
   open: (editor: Editor | BillAction | { kind: 'csv' }) => void
   refreshSnapshot: () => Promise<void>
+  onSaveAiDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') => Promise<void>
 }
 
-export function LedgerView({ snapshot, today, open, refreshSnapshot }: Props) {
+export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDrafts }: Props) {
   const { profile, transactions } = snapshot
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
@@ -80,6 +83,9 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot }: Props) {
       {profile?.nextIncomeDate && profile.nextIncomeDate <= today && (
         <p className="warning"><CircleAlert size={18} />Update your next income date before planning ahead.</p>
       )}
+      <SensePanel snapshot={snapshot} today={today} onSaveDrafts={onSaveAiDrafts}
+        onOpenManual={() => open({ kind: 'transaction' })}
+        onOpenProfile={() => open({ kind: 'profile' })} />
       <SpendGuard snapshot={snapshot} today={today} refreshSnapshot={refreshSnapshot}
         openProfile={() => open({ kind: 'profile' })} />
       <ObligationsPanel snapshot={snapshot} today={today} open={open} />

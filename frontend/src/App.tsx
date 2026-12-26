@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { CalendarDays, Layers, Plus, ShieldCheck, UserRound } from 'lucide-react'
 import { indiaBusinessDate } from './domain/dates'
 import { createFinancialStorage } from './storage/db'
-import type { FinancialSnapshot } from './storage/db'
+import type { FinancialSnapshot, TransactionInput } from './storage/db'
 import { LedgerView } from './features/LedgerView'
 import { CsvImport } from './features/CsvImport'
 import { LedgerEditor } from './features/LedgerEditor'
@@ -72,6 +72,11 @@ function App() {
     }
   }
 
+  async function saveAiDrafts(drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') {
+    const count = await storage.addAiTransactions(drafts, source)
+    await refreshAfterCommit(`Saved ${count} ${count === 1 ? 'transaction' : 'transactions'} from Sense AI`)
+  }
+
   const ready = snapshot !== null && !failure
   return (
     <>
@@ -102,7 +107,8 @@ function App() {
             <button className="secondary" onClick={() => window.location.reload()}>Reload</button>
           </div>
         ) : snapshot ? (
-          <LedgerView snapshot={snapshot} today={today} open={setEditor} refreshSnapshot={refreshSnapshot} />
+          <LedgerView snapshot={snapshot} today={today} open={setEditor}
+            refreshSnapshot={refreshSnapshot} onSaveAiDrafts={saveAiDrafts} />
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
       </main>
