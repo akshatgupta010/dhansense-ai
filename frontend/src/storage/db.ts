@@ -7,6 +7,7 @@ import { financialProfileSchema, obligationSchema, profileId, transactionSchema 
 import type { FinancialProfile, FindingReview, Obligation, Transaction } from '../domain/records'
 import { reviewCsv, selectable } from '../ingestion/review'
 import type { ReviewedRow } from '../ingestion/review'
+import { exportSnapshot, readBackup, summarize, validateBackup } from './backup'
 
 const databaseNames = {
   personal: 'dhansense-personal',
@@ -266,21 +267,55 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
-  function readSnapshot(): Promise<FinancialSnapshot> {
-    return db.transaction('r', [db.profile, db.transactions, db.obligations, db.reviews], async () => {
-      const [profile, transactions, obligations, reviews] = await Promise.all([
-        db.profile.get(profileId),
-        db.transactions.toArray(),
-        db.obligations.toArray(),
-        db.reviews.toArray(),
-      ])
+  const stores = [db.profile, db.transactions, db.obligations, db.reviews]
 
-      return { profile: profile ?? null, transactions, obligations, reviews }
-    })
+  async function readStores(): Promise<FinancialSnapshot> {
+    const [profile, transactions, obligations, reviews] = await Promise.all([
+      db.profile.get(profileId),
+      db.transactions.toArray(),
+      db.obligations.toArray(),
+      db.reviews.toArray(),
+    ])
+    return { profile: profile ?? null, transactions, obligations, reviews }
+  }
+
+  function readSnapshot() {
+    return db.transaction('r', stores, readStores)
+  }
+
+  // Keep the approved records private; the UI receives counts and a bound confirmation.
+  async function prepareChange(backup: Awaited<ReturnType<typeof readBackup>> | null) {
+    const current = await readSnapshot()
+    // Both snapshots come from primary-key ordered table reads, not UI sorting.
+    const expected = JSON.stringify(current)
+    return {
+      current: summarize(current),
+      incoming: backup ? summarize(backup.data) : null,
+      exportedAt: backup?.exportedAt,
+      async confirm() {
+        await db.transaction('rw', stores, async () => {
+          if (JSON.stringify(await readStores()) !== expected) throw new StaleRecordError()
+          const data = backup && validateBackup(backup, dataset).data
+          await Promise.all(stores.map(store => store.clear()))
+          if (!data) return
+          if (data.profile) await db.profile.add(data.profile)
+          await db.transactions.bulkAdd(data.transactions)
+          await db.obligations.bulkAdd(data.obligations)
+          await db.reviews.bulkAdd(data.reviews)
+        })
+      },
+    }
   }
 
   return {
     dataset,
+    async exportBackup() {
+      return exportSnapshot(dataset, await readSnapshot())
+    },
+    async previewRestore(file: Blob) {
+      return prepareChange(await readBackup(file, dataset))
+    },
+    previewClear: () => prepareChange(null),
     importCsv,
     addAiTransactions,
     readSnapshot,

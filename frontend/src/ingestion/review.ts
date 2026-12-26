@@ -18,7 +18,7 @@ export function selectable(row: ReviewedRow) {
   return row.status === 'ready' || row.status === 'overlap'
 }
 
-function matchKey(row: Fields) {
+export function transactionMatchKey(row: Pick<Fields, 'date' | 'type' | 'amountPaise'>) {
   return [row.date, row.type, row.amountPaise].join(':')
 }
 
@@ -64,7 +64,7 @@ export function reviewCsv(drafts: readonly CsvDraft[], ledger: readonly Transact
   for (const row of ledger) {
     if (row.importRowKey) imported.add(row.importRowKey)
     if (row.sourceRefKey) references.set(row.sourceRefKey, row)
-    const key = matchKey(row)
+    const key = transactionMatchKey(row)
     const group = saved.get(key) ?? []
     group.push(row)
     saved.set(key, group)
@@ -95,7 +95,7 @@ export function reviewCsv(drafts: readonly CsvDraft[], ledger: readonly Transact
     }
     const row = validate(draft, schema)
     if (row.fields) {
-      const key = matchKey(row.fields)
+      const key = transactionMatchKey(row.fields)
       const group = incoming.get(key) ?? []
       group.push(row)
       incoming.set(key, group)

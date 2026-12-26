@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFinancialStorage, StaleRecordError } from '../src/storage/db'
+import { exportSnapshot } from '../src/storage/backup'
 import { calculateLedger } from '../src/domain/ledger'
 import { calculateObligations } from '../src/domain/obligations'
 import { csvHeader, parseCsv } from '../src/ingestion/csv'
@@ -299,6 +300,108 @@ describe('obligations and settlement', () => {
   })
 })
 
+describe('local backups', () => {
+  const data = {
+    profile: { id: 'profile', ...opening, nextIncomeDate: '2025-12-21', updatedAt },
+    transactions: [{ ...transaction, date: expense.date }],
+    obligations: [{ ...bill, paymentTransactionId: transaction.id }],
+    reviews: [{ findingKey: 'subscription', decision: 'dismissed', updatedAt }],
+  }
+  const envelope = { format: 'dhansense-backup', version: 1, dataset: 'demo', exportedAt: updatedAt, data }
+  function file(value: unknown) {
+    return new Blob([JSON.stringify(value)])
+  }
+
+  it('round-trips all stores, preserves stale planning dates and clears only the chosen dataset', async () => {
+    const personal = openStorage('personal')
+    await personal.addTransaction(expense)
+    const before = await personal.readSnapshot()
+    const demo = openStorage('demo')
+    const empty = await demo.readSnapshot()
+    const preview = await demo.previewRestore(file(envelope))
+    expect(preview.incoming).toEqual({ profile: true, transactions: 1, bills: 1, reviews: 1 })
+    expect(await demo.readSnapshot()).toEqual(empty)
+    await preview.confirm()
+    const backup = await demo.exportBackup()
+    const clear = await demo.previewClear()
+    expect(await demo.readSnapshot()).toEqual(data)
+    await clear.confirm()
+    expect(await demo.readSnapshot()).toEqual(empty)
+    await expect(personal.previewRestore(backup)).rejects.toThrow('personal')
+    await expect(demo.previewRestore(await personal.exportBackup())).rejects.toThrow('demo')
+    expect(await personal.readSnapshot()).toEqual(before)
+    await (await demo.previewRestore(backup)).confirm()
+    expect(await openStorage('demo').readSnapshot()).toEqual(data)
+  })
+
+  it('rejects malformed, unsupported or inconsistent input before any writes', async () => {
+    const db = openStorage('demo')
+    await db.addTransaction(expense)
+    const before = await db.readSnapshot()
+    await expect(db.previewRestore(new Blob(['{']))).rejects.toThrow('JSON')
+    await expect(db.previewRestore(file({ ...envelope, version: 2 }))).rejects.toThrow('version')
+    await expect(db.previewRestore(file({ ...envelope, format: 'other' }))).rejects.toThrow('format')
+    const csv = { ...data.transactions[0], source: 'csv', importRowKey: 'file:1', sourceRefKey: 'wallet:1' }
+    const linked = data.obligations[0]
+    for (const invalid of [
+      { transactions: [] },
+      { transactions: [{ ...transaction, type: 'income' }] },
+      { transactions: [{ ...transaction, amountPaise: -1 }] },
+      { transactions: [{ ...transaction, date: '2099-01-01' }] },
+      { transactions: [...data.transactions, ...data.transactions] },
+      { transactions: [csv, { ...csv, id: anotherId, sourceRefKey: 'wallet:2' }] },
+      { transactions: [csv, { ...csv, id: anotherId, importRowKey: 'file:2' }] },
+      { obligations: [{ ...linked, amountPaise: 1 }] },
+      { obligations: [linked, { ...linked, id: anotherId }] },
+      { obligations: [bill, bill] },
+      { reviews: [...data.reviews, ...data.reviews] },
+    ]) {
+      await expect(db.previewRestore(file({ ...envelope, data: { ...data, ...invalid } }))).rejects.toThrow()
+    }
+    expect(await db.readSnapshot()).toEqual(before)
+  })
+
+  it('bounds both input and output by UTF-8 byte length', async () => {
+    const db = openStorage('personal')
+    const key = '₹'.repeat(4 * 1024 * 1024)
+    await expect(db.previewRestore(new Blob([key]))).rejects.toThrow('10 MiB')
+    const empty = await db.readSnapshot()
+    expect(() => exportSnapshot('personal', {
+      ...empty, reviews: [{ findingKey: key, decision: 'dismissed', updatedAt }],
+    })).toThrow('10 MiB')
+  })
+
+  it('rejects stale restore and clear approvals even when only a review changed', async () => {
+    const db = openStorage('demo')
+    await (await db.previewRestore(file(envelope))).confirm()
+    const clear = await db.previewClear()
+    const restore = await db.previewRestore(file(envelope))
+    const other = await openFixtureWriter('demo')
+    await other.table('reviews').put({ ...data.reviews[0], decision: 'avoidable' })
+    await expect(clear.confirm()).rejects.toBeInstanceOf(StaleRecordError)
+    await expect(restore.confirm()).rejects.toBeInstanceOf(StaleRecordError)
+    expect((await db.readSnapshot()).reviews[0].decision).toBe('avoidable')
+  })
+
+  it('rolls back all stores when a replacement write fails after clearing', async () => {
+    const db = openStorage('demo')
+    await (await db.previewRestore(file(envelope))).confirm()
+    await db.addTransaction(expense)
+    const before = await db.readSnapshot()
+    const restore = await db.previewRestore(file(envelope))
+    const add = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    try {
+      await expect(restore.confirm()).rejects.toThrow()
+      expect(add).toHaveBeenCalled()
+    } finally {
+      add.mockRestore()
+    }
+    expect(await db.readSnapshot()).toEqual(before)
+  })
+})
+
 describe('CSV batch writes', () => {
   const row = '2025-12-21,expense,500,Books,,,TX01'
   const secondRow = '2025-12-22,refund,50,Refund,,,TX02'
@@ -318,6 +421,9 @@ describe('CSV batch writes', () => {
     expect(after.profile).toMatchObject({ ...opening, reservePaise: 7000 })
     expect(after.transactions[0]).toMatchObject({ source: 'csv', sourceRef: 'TX01', amountPaise: 50000 })
     await db.editTransaction(after.transactions[0], { ...expense, amountPaise: 45000 })
+    const backup = await db.exportBackup()
+    await (await db.previewClear()).confirm()
+    await (await db.previewRestore(backup)).confirm()
     const current = await db.readSnapshot()
     expect(reviewCsv(drafts, current.transactions, today).map((item) => item.status)).toEqual(['repeat', 'ready', 'invalid'])
     expect((await openStorage('personal').readSnapshot()).transactions).toHaveLength(0)

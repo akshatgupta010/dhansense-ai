@@ -5,6 +5,7 @@ import { createFinancialStorage } from './storage/db'
 import type { FinancialSnapshot, TransactionInput } from './storage/db'
 import { LedgerView } from './features/LedgerView'
 import { CsvImport } from './features/CsvImport'
+import { LocalData } from './features/LocalData'
 import { LedgerEditor } from './features/LedgerEditor'
 import type { Editor } from './features/LedgerEditor'
 import { ObligationEditor } from './features/ObligationEditor'
@@ -17,7 +18,8 @@ const storage = createFinancialStorage('personal')
 function App() {
   const [today, setToday] = useState(() => indiaBusinessDate(new Date()))
   const [snapshot, setSnapshot] = useState<FinancialSnapshot | null>(null)
-  const [editor, setEditor] = useState<Editor | BillAction | { kind: 'csv' } | null>(null)
+  const [editor, setEditor] = useState<Editor | BillAction | { kind: 'csv' } | { kind: 'data' } | null>(null)
+  const [datasetRevision, setDatasetRevision] = useState(0)
   const [failure, setFailure] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -83,7 +85,11 @@ function App() {
       <header className="topbar">
         <div className="shell">
           <div className="brand"><span><Layers size={24} /></span>DhanSense<b>AI</b></div>
-          <div className="local"><ShieldCheck size={17} />Stored locally</div>
+          <button className="secondary local" disabled={!ready} aria-label="Local data"
+            onClick={() => setEditor({ kind: 'data' })}>
+            <ShieldCheck size={17} /><span className="full-label">Local data</span>
+            <span className="short-label">Data</span>
+          </button>
           <button className="secondary" aria-label="Financial profile" disabled={!ready}
             onClick={() => setEditor({ kind: 'profile' })}>
             <UserRound size={17} /> <span className="full-label">Financial profile</span>
@@ -107,7 +113,7 @@ function App() {
             <button className="secondary" onClick={() => window.location.reload()}>Reload</button>
           </div>
         ) : snapshot ? (
-          <LedgerView snapshot={snapshot} today={today} open={setEditor}
+          <LedgerView key={datasetRevision} snapshot={snapshot} today={today} open={setEditor}
             refreshSnapshot={refreshSnapshot} onSaveAiDrafts={saveAiDrafts} />
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
@@ -116,7 +122,13 @@ function App() {
         <CsvImport storage={storage} today={today}
           onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} />
       )}
-      {snapshot && editor && editor.kind !== 'csv' && (editor.kind === 'obligation' ? (
+      {editor?.kind === 'data' && (
+        <LocalData storage={storage} onClose={() => setEditor(null)} onCommitted={async message => {
+          await refreshAfterCommit(message)
+          setDatasetRevision(previous => previous + 1)
+        }} />
+      )}
+      {snapshot && editor && editor.kind !== 'csv' && editor.kind !== 'data' && (editor.kind === 'obligation' ? (
         <ObligationEditor editor={editor} today={today} snapshot={snapshot} storage={storage}
           onClose={() => setEditor(null)} onCommitted={refreshAfterCommit} onConflict={refreshAfterConflict} />
       ) : (

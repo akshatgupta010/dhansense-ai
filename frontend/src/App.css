@@ -22,6 +22,9 @@
   gap: 7px;
 }
 .local svg { color: var(--green); }
+.backup-picker { display: block; width: 100%; margin: 12px 0 24px; }
+.clear-data, dialog .data-warning { color: var(--red); }
+dialog .data-warning { margin-top: 18px; }
 .topbar button { padding: 9px 14px; }
 .short-label { display: none; }
 .page-heading, .section-heading { justify-content: space-between; gap: 14px; }
@@ -226,7 +229,6 @@ fieldset { padding: 0; border: 0; margin: 0; min-width: 0; }
 
 @media (max-width: 820px) {
   .overview { grid-template-columns: 1fr; gap: 16px; }
-  .local { display: none; }
   .summary, .balance { padding: 22px; }
   .history, .obligations { margin-top: 16px; }
   .obligations .section-heading { padding: 18px; }
