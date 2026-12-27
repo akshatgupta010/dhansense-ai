@@ -55,5 +55,7 @@ export function calculatePlanningBase(snapshot: PlanningSnapshot, today: string)
   return {
     status: 'ready' as const,
     balancePaise, horizon, days, reservePaise, dailyEssentialPaise, essentialsPaise, unallocatedPaise,
+    dailyAllowancePaise: Math.floor(Math.max(0, unallocatedPaise) / days),
+    planShortfallPaise: Math.max(0, -unallocatedPaise),
   }
 }

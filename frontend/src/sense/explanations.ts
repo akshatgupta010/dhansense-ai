@@ -1,74 +1,68 @@
-import { calculatePlanningBase, rangeMessage } from '../domain/planning'
+import { calculateMoneyRunway } from '../domain/moneyRunway'
+import { calculatePlanningBase } from '../domain/planning'
 import type { PlanningSnapshot } from '../domain/records'
 import type { PurchaseResult } from '../domain/spendGuard'
-import { displayDate, money } from '../features/format'
-import type { SenseLanguage } from './client'
+import { money } from '../features/format'
+import { languageTag, messages } from './languages'
+import type { Messages, SenseLanguage } from './languages'
 
 export interface LocalExplanation {
   title: string
   summary: string
   facts: { label: string; value: string }[]
   warning?: string
+  needsProfile?: boolean
+}
+
+const missingLabels: Record<string, keyof Messages> = {
+  'opening balance and date': 'opening',
+  'a future income date': 'payday',
+  'savings reserve': 'reserve',
+  'daily essentials': 'essentials',
+  'daily discretionary spending': 'discretionary',
+}
+
+function displayDay(date: string, language: SenseLanguage) {
+  return new Intl.DateTimeFormat(languageTag(language), {
+    timeZone: 'Asia/Kolkata', calendar: 'gregory', numberingSystem: 'latn',
+    day: 'numeric', month: 'short', year: 'numeric',
+  }).format(new Date(date))
+}
+
+function incomplete(t: Messages, missing: string[], balance: number | null): LocalExplanation {
+  return {
+    title: t.updateProfile,
+    summary: missing.map(field => t[missingLabels[field]]).join(', '),
+    facts: balance === null ? [] : [{ label: t.balance, value: money(balance) }],
+    needsProfile: true,
+  }
 }
 
 export function explainPurchaseResult(result: PurchaseResult, pricePaise: number, language: SenseLanguage): LocalExplanation {
-  const hi = language === 'hi'
-  if (result.status === 'unavailable') {
-    return {
-      title: hi ? 'खरीद जांच उपलब्ध नहीं है' : 'Purchase check unavailable',
-      summary: result.message,
-      facts: [],
-    }
+  const t = messages[language]
+  const { cash } = result
+  const warning = cash && cash.afterPaise < 0 ? t.lowCash : undefined
+  const facts = [{ label: t.price, value: money(pricePaise) }]
+  if (cash) {
+    facts.push({ label: t.balance, value: money(cash.recordedPaise) },
+      { label: t.cashAfter, value: money(cash.afterPaise) })
   }
+  if (result.status === 'unavailable') return { title: t.unsafe, summary: t.estimate, facts, warning }
   if (result.status === 'incomplete') {
-    return {
-      title: hi ? 'योजना की जानकारी अधूरी है' : 'Planning details incomplete',
-      summary: hi
-        ? `इस खरीद (${money(pricePaise)}) को जांचने के लिए प्रोफ़ाइल में ये भरें: ${result.missing.join(', ')}।`
-        : `To check ${money(pricePaise)} against your plan, enter: ${result.missing.join(', ')}.`,
-      facts: result.cash ? [
-        { label: hi ? 'दर्ज बैलेंस' : 'Recorded cash', value: money(result.cash.recordedPaise) },
-        { label: hi ? 'खरीद के बाद बैलेंस' : 'Cash after purchase', value: money(result.cash.afterPaise) },
-      ] : [],
-      warning: result.cash && result.cash.afterPaise < 0
-        ? (hi ? 'दर्ज बैलेंस इस कीमत के लिए पर्याप्त नहीं है।' : 'Not enough recorded cash for this price.')
-        : undefined,
-    }
+    return { ...incomplete(t, result.missing, cash?.recordedPaise ?? null), facts, warning }
   }
 
-  const { cash, plan } = result
-  const facts = [
-    { label: hi ? 'खरीद राशि' : 'Proposed purchase', value: money(pricePaise) },
-    { label: hi ? 'खरीद के बाद नकद' : 'Cash after purchase', value: money(cash.afterPaise) },
-    { label: hi ? 'बचा हुआ अनअलॉकेटेड फ़ंड' : 'Unallocated after', value: money(plan.unallocatedAfterPaise) },
-    { label: hi ? 'दैनिक लचीलापन' : 'Daily flexibility', value: `${money(plan.dailyFlexibilityPaise)}/day` },
-  ]
-  const lowCash = cash.afterPaise < 0
-  if (plan.shortfallPaise > 0) {
-    return {
-      title: hi ? `योजना से ${money(plan.shortfallPaise)} अधिक` : `Exceeds plan by ${money(plan.shortfallPaise)}`,
-      summary: hi
-        ? `${money(pricePaise)} खर्च करने पर ${displayDate(plan.nextIncomeDate)} से पहले आपके बिल, ज़रूरी खर्च और बचत रिज़र्व में ${money(plan.shortfallPaise)} की कमी आएगी।`
-        : `Spending ${money(pricePaise)} leaves a ${money(plan.shortfallPaise)} shortfall against your bills, essentials, and reserve before ${displayDate(plan.nextIncomeDate)}.`,
-      facts,
-      warning: lowCash
-        ? (hi ? 'दर्ज नकद बैलेंस भी इस खरीद के लिए पर्याप्त नहीं है।' : 'Your recorded balance is also insufficient for this purchase.')
-        : undefined,
-    }
-  }
-  const exact = plan.unallocatedAfterPaise === 0
+  const { plan } = result
+  facts.push(
+    { label: t.remaining, value: money(plan.unallocatedAfterPaise) },
+    { label: t.allowance, value: money(plan.dailyFlexibilityPaise) },
+    { label: t.payday, value: displayDay(plan.nextIncomeDate, language) },
+  )
   return {
-    title: exact
-      ? (hi ? 'योजना के बिल्कुल बराबर' : 'Fits your plan exactly')
-      : (hi ? 'योजना में फ़िट है' : 'Fits your plan'),
-    summary: exact
-      ? (hi
-        ? `${money(pricePaise)} के बाद ठीक ₹0 अतिरिक्त बचेगा। कोई नया खर्च जोड़ा नहीं गया है।`
-        : `After ${money(pricePaise)}, exactly ₹0 remains unallocated (exact coverage, no extra buffer). No transaction was added.`)
-      : (hi
-        ? `${money(pricePaise)} के बाद ${plan.days} दिन के लिए ${money(plan.unallocatedAfterPaise)} (${money(plan.dailyFlexibilityPaise)}/दिन) बचेगा। कोई खर्च जोड़ा नहीं गया है।`
-        : `After ${money(pricePaise)}, ${money(plan.unallocatedAfterPaise)} (${money(plan.dailyFlexibilityPaise)}/day over ${plan.days} days) remains unallocated. No transaction was added.`),
+    title: plan.shortfallPaise > 0 ? `${t.planShort}: ${money(plan.shortfallPaise)}` : t.fits,
+    summary: plan.unallocatedAfterPaise === 0 ? t.exact : `${t.remaining}: ${money(plan.unallocatedAfterPaise)}. ${t.estimate}`,
     facts,
+    warning,
   }
 }
 
@@ -79,104 +73,44 @@ export function explainFinancesLocally(
   focus: 'cash_projection' | 'daily_allowance' | 'remaining_headroom' | 'allocation_breakdown' | undefined,
   language: SenseLanguage,
 ): LocalExplanation {
-  const hi = language === 'hi'
-  const base = calculatePlanningBase(snapshot, today)
-  if (base.status === 'unavailable') {
-    const summary = base.message === rangeMessage
-      ? (hi ? 'राशि सुरक्षित सीमा से अधिक है।' : 'Amounts are too large to calculate safely.')
-      : base.message
-    return { title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable', summary, facts: [] }
-  }
-  if (base.status === 'incomplete') {
-    const hindiLabels = {
-      'opening balance and date': 'ओपनिंग बैलेंस',
-      'a future income date': 'आगामी आय की तिथि',
-      'savings reserve': 'बचत रिज़र्व',
-      'daily essentials': 'दैनिक ज़रूरी खर्च',
-    }
-    const missing = hi ? base.missing.map(key => hindiLabels[key]) : base.missing
-    return {
-      title: hi ? 'जानकारी अधूरी है' : 'More profile details needed',
-      summary: hi
-        ? `यह जवाब देने के लिए प्रोफ़ाइल में ये जोड़ें: ${missing.join(', ')}।`
-        : `Update your financial profile with: ${missing.join(', ')}.`,
-      facts: base.balancePaise !== null ? [{ label: hi ? 'दर्ज बैलेंस' : 'Recorded balance', value: money(base.balancePaise) }] : [],
-    }
-  }
+  const t = messages[language]
+  const runway = topic === 'runway' ? calculateMoneyRunway(snapshot, today) : null
+  const result = runway ?? calculatePlanningBase(snapshot, today)
+  if (result.status === 'unavailable') return { title: t.unsafe, summary: t.updateProfile, facts: [], needsProfile: true }
+  if (result.status === 'incomplete') return incomplete(t, result.missing, result.balancePaise)
 
-  const { balancePaise, horizon, days, essentialsPaise, unallocatedPaise, reservePaise } = base
-  const planShortfallPaise = Math.max(0, -unallocatedPaise)
-  const dailyAllowancePaise = Math.floor(Math.max(0, unallocatedPaise) / days)
-
-  const facts: { label: string; value: string }[] = [
-    { label: hi ? 'दर्ज बैलेंस' : 'Recorded balance', value: money(balancePaise) },
-    { label: hi ? 'अदत्त बिल' : 'Unpaid bills', value: money(horizon.totalPaise) },
-    { label: hi ? 'बचत रिज़र्व' : 'Savings reserve', value: money(reservePaise) },
-    { label: hi ? `ज़रूरी खर्च (${days} दिन)` : `Essentials (${days} days)`, value: money(essentialsPaise) },
-    { label: hi ? 'अनअलॉकेटेड फ़ंड' : 'Unallocated funds', value: money(unallocatedPaise) },
-    { label: hi ? 'दैनिक छूट सीमा' : 'Daily discretionary allowance', value: `${money(dailyAllowancePaise)}/day` },
+  const { balancePaise, horizon, days, reservePaise, essentialsPaise, unallocatedPaise } = result
+  const facts = [
+    { label: t.balance, value: money(balancePaise) },
+    { label: t.payday, value: displayDay(horizon.nextIncome, language) },
+    { label: t.days, value: String(days) },
+    { label: t.bills, value: money(horizon.totalPaise) },
+    { label: t.reserve, value: money(reservePaise) },
+    { label: `${t.essentials} × ${days}`, value: money(essentialsPaise) },
+    { label: t.funds, value: money(unallocatedPaise) },
+    { label: t.allowance, value: money(result.dailyAllowancePaise) },
   ]
-
-  let warning: string | undefined
-  if (planShortfallPaise > 0) {
-    warning = hi
-      ? `आपकी योजना में ${money(planShortfallPaise)} की कमी है।`
-      : `Plan shortfall of ${money(planShortfallPaise)} against bills, essentials, and reserve.`
-  }
-
-  const discretionaryPaise = snapshot.profile?.dailyDiscretionaryPaise
-  if (topic === 'runway' && discretionaryPaise !== undefined) {
-    const discretionaryTotal = (base.dailyEssentialPaise + discretionaryPaise) * days
-    const projectedCashPaise = balancePaise - horizon.totalPaise - discretionaryTotal
-    const cashAfterReservePaise = projectedCashPaise - reservePaise
-    if (![discretionaryTotal, projectedCashPaise, cashAfterReservePaise].every(Number.isSafeInteger)) {
-      return {
-        title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable',
-        summary: hi ? 'राशि सुरक्षित सीमा से अधिक है।' : 'Amounts are too large to calculate safely.',
-        facts,
-        warning,
-      }
+  const warnings: string[] = []
+  if (result.planShortfallPaise > 0) warnings.push(`${t.planShort}: ${money(result.planShortfallPaise)}`)
+  let title = focus === 'allocation_breakdown' ? t.breakdown : t.available
+  let lead = unallocatedPaise === 0 ? t.exact : `${t.funds}: ${money(unallocatedPaise)}`
+  if (runway?.status === 'ready') {
+    const projected = money(runway.projectedCashPaise)
+    facts.push(
+      { label: t.discretionary, value: money(runway.dailyDiscretionaryPaise) },
+      { label: t.projected, value: projected },
+      { label: t.afterReserve, value: money(runway.cashAfterReservePaise) },
+    )
+    if (runway.firstShortageDate) {
+      warnings.push(`${t.shortage}: ${money(runway.projectedCashShortagePaise)}`,
+        `${t.firstShort}: ${displayDay(runway.firstShortageDate, language)}`)
     }
-    facts.push({ label: hi ? 'अनुमानित अंतिम नकद' : 'Projected cash at next income', value: money(projectedCashPaise) })
-    facts.push({ label: hi ? 'रिज़र्व के बाद नकद' : 'Cash after reserve', value: money(cashAfterReservePaise) })
-    if (projectedCashPaise < 0) {
-      warning = hi
-        ? `अगली आय से पहले अनुमानित नकद कमी: ${money(-projectedCashPaise)}।`
-        : `Projected cash shortage of ${money(-projectedCashPaise)} before ${displayDate(horizon.nextIncome)}.`
-    }
-    const lead = focus === 'daily_allowance'
-      ? (hi
-        ? `अगली आय (${displayDate(horizon.nextIncome)}) तक ${days} दिन में आपका दैनिक अतिरिक्त खर्च लगभग ${money(dailyAllowancePaise)}/दिन है।`
-        : `You have ${money(dailyAllowancePaise)}/day of discretionary room over ${days} days until ${displayDate(horizon.nextIncome)}.`)
-      : (hi
-        ? `आपके अनुमानों के आधार पर ${displayDate(horizon.nextIncome)} से पहले अनुमानित नकद ${money(projectedCashPaise)} रहेगा।`
-        : `Based on your estimates, projected cash before ${displayDate(horizon.nextIncome)} is ${money(projectedCashPaise)}.`)
-    return {
-      title: hi ? 'मनी रनवे सारांश' : 'MoneyRunway summary',
-      summary: lead,
-      facts,
-      warning,
-    }
+    if (runway.cashAfterReservePaise < 0 && reservePaise > 0) warnings.push(t.lowReserve)
+    title = 'MoneyRunway'
+    lead = focus === 'daily_allowance'
+      ? `${t.allowance}: ${money(result.dailyAllowancePaise)}`
+      : `${t.projected}: ${projected}`
+    if (unallocatedPaise === 0) warnings.push(t.exact)
   }
-
-  const coverageText = unallocatedPaise === 0
-    ? (hi
-      ? 'आपके पास ठीक ₹0 अतिरिक्त बचेगा (केवल आवश्यक खर्च पूरे होते हैं)।'
-      : 'You have ₹0 unallocated headroom (exact coverage only, no extra funds to spend).')
-    : unallocatedPaise > 0
-      ? (hi
-        ? `बिल, ज़रूरी खर्च और रिज़र्व के बाद ${money(unallocatedPaise)} (${money(dailyAllowancePaise)}/दिन) उपलब्ध है।`
-        : `After bills, essentials, and reserve, ${money(unallocatedPaise)} (${money(dailyAllowancePaise)}/day) remains unallocated.`)
-      : (hi
-        ? `बिल, ज़रूरी खर्च और रिज़र्व के बाद ${money(planShortfallPaise)} कम पड़ रहे हैं।`
-        : `Bills, essentials, and reserve exceed your recorded balance by ${money(planShortfallPaise)}.`)
-
-  return {
-    title: focus === 'allocation_breakdown'
-      ? (hi ? 'उपलब्ध राशि का विवरण' : 'Available funds breakdown')
-      : (hi ? 'उपलब्ध राशि' : 'Available funds'),
-    summary: coverageText,
-    facts,
-    warning,
-  }
+  return { title, summary: `${lead} · ${t.estimate}`, facts, warning: warnings.join(' · ') || undefined }
 }

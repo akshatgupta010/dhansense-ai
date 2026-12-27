@@ -7,6 +7,7 @@ import { checkPurchase } from '../src/domain/spendGuard'
 import { calculateLedger } from '../src/domain/ledger'
 import { createFinancialStorage } from '../src/storage/db'
 import type { PlanningSnapshot } from '../src/domain/records'
+import { languages, messages, languageTag, normalizeDigits, gatewayError } from '../src/sense/languages'
 
 const today = '2026-12-26'
 const timestamp = '2026-12-26T10:00:00Z'
@@ -35,6 +36,43 @@ const snapshot: PlanningSnapshot = {
 
 afterEach(async () => {
   await Dexie.delete('dhansense-demo')
+})
+
+describe('Sense response languages', () => {
+  it('matches both gateway contracts, rejects unknown languages and accepts local digits', async () => {
+    const { textRequestSchema, voiceFieldsSchema } = await import('../../backend/src/sense/schemas.js')
+    expect(languages).toEqual(['en', 'hi', 'mr', 'ta', 'bn', 'te', 'gu', 'kn', 'ml', 'pa', 'od'])
+    for (const schema of [textRequestSchema, voiceFieldsSchema]) {
+      expect(schema.shape.language.options).toEqual(languages)
+      expect(schema.shape.language.safeParse('xx').success).toBe(false)
+    }
+    expect(normalizeDigits('१२.३४ ৫৬ ੭੮ ૯૦ ୧୨ ௩௪ ౫౬ ೭೮ ൯൦')).toBe('12.34 56 78 90 12 34 56 78 90')
+    expect(gatewayError('UNKNOWN')).toBe('retry')
+  })
+
+  it.each(languages)('renders complete, consistent local finance results in %s', language => {
+    const t = messages[language]
+    expect(Object.keys(t).sort()).toEqual(Object.keys(messages.en).sort())
+    expect(Object.values(t).every(value => value.trim())).toBe(true)
+    const before = structuredClone(snapshot)
+    const purchase = explainPurchaseResult(checkPurchase(snapshot, today, 300_001), 300_001, language)
+    expect(purchase.title).toContain('₹500.01')
+    expect(purchase.facts).toContainEqual({ label: t.cashAfter, value: '₹6,999.99' })
+    const data = { ...snapshot, profile: { ...snapshot.profile!, dailyDiscretionaryPaise: 50_000 } }
+    const forecast = explainFinancesLocally(data, today, 'runway', 'daily_allowance', language)
+    expect(forecast.facts).toContainEqual({ label: t.projected, value: '−₹500' })
+    expect(forecast.warning).toContain(t.lowReserve)
+    expect(forecast.warning).toContain(t.shortage)
+    const shortage = new Date('2027-01-04').toLocaleDateString(languageTag(language), {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata', numberingSystem: 'latn',
+    })
+    expect(forecast.warning).toContain(shortage)
+    const partial = { ...snapshot, profile: { ...snapshot.profile!, dailyDiscretionaryPaise: undefined } }
+    expect(explainFinancesLocally(partial, today, 'runway', undefined, language).summary).toContain(t.discretionary)
+    expect(explainFinancesLocally(partial, today, 'available_funds', undefined, language).facts)
+      .toContainEqual({ label: t.funds, value: '₹2,500' })
+    expect(snapshot).toEqual(before)
+  })
 })
 
 describe('Sense AI audio and explanations', () => {

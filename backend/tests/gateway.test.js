@@ -252,6 +252,27 @@ describe('Express AI gateway', () => {
 })
 
 describe('Sarvam adapter safety', () => {
+  it('keeps auto-detection separate from response language and resolves explicit today in a batch', async () => {
+    const config = testConfig()
+    const draft = { type: 'expense', date: ' Today ', description: 'चहा', amountPaise: 3500 }
+    const adapter = createSarvamAdapter(config, async (url, options) => {
+      if (url.endsWith('/speech-to-text')) {
+        assert.equal(options.body.has('language_code'), false)
+        return Response.json({ transcript: 'आज चहा आणि बसवर खर्च केला.' })
+      }
+      const body = JSON.parse(options.body)
+      assert.match(body.messages[0].content, /Marathi/)
+      const content = JSON.stringify({
+        status: 'recognized', intent: 'add_transactions',
+        drafts: [draft, { ...draft, description: 'बस', amountPaise: 6000 }],
+      })
+      return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+    })
+    const { transcript } = await adapter.transcribeAudio(makeTestWav())
+    const result = await adapter.classifyAndExtract(transcript, 'mr', '2026-12-27')
+    assert.deepEqual(result.drafts.map(row => row.date), ['2026-12-27', '2026-12-27'])
+  })
+
   it('rejects truncated or malformed LLM output', async () => {
     const truncated = createSarvamAdapter(testConfig(), async () =>
       new Response(JSON.stringify({

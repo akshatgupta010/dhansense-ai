@@ -26,14 +26,20 @@ export function indiaBusinessDate(instant = new Date()) {
   return date
 }
 
+export const responseLanguages = {
+  en: 'English', hi: 'Hindi', mr: 'Marathi', ta: 'Tamil', bn: 'Bengali',
+  te: 'Telugu', gu: 'Gujarati', kn: 'Kannada', ml: 'Malayalam', pa: 'Punjabi', od: 'Odia',
+}
+const responseLanguage = z.enum(Object.keys(responseLanguages))
+
 export const textRequestSchema = z.strictObject({
   text: z.string().trim().min(1).max(2000),
-  language: z.enum(['en', 'hi']),
+  language: responseLanguage,
   consent: z.literal(true),
 })
 
 export const voiceFieldsSchema = z.strictObject({
-  language: z.enum(['en', 'hi']),
+  language: responseLanguage,
   consent: z.literal('true'),
 })
 
@@ -98,7 +104,7 @@ export const senseResultSchema = z.union([
 ])
 
 // Remove null placeholders produced by strict JSON Schema output before Zod validation.
-export function normalizeModelResult(raw) {
+export function normalizeModelResult(raw, today) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
   if (raw.status !== 'recognized') {
     if (raw.status === 'needs_clarification') {
@@ -112,7 +118,10 @@ export function normalizeModelResult(raw) {
     const drafts = Array.isArray(raw.drafts)
       ? raw.drafts.map((draft) => {
           if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return draft
-          const clean = { date: draft.date, type: draft.type, amountPaise: draft.amountPaise }
+          const date = typeof draft.date === 'string' && draft.date.trim().toLowerCase() === 'today'
+            ? today
+            : draft.date
+          const clean = { date, type: draft.type, amountPaise: draft.amountPaise }
           if (draft.description !== null && draft.description !== undefined && String(draft.description).trim() !== '') {
             clean.description = String(draft.description).trim()
           }

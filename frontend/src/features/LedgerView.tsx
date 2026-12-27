@@ -28,7 +28,7 @@ interface Props {
   open: (editor: Editor | BillAction | { kind: 'csv' }) => void
   refreshSnapshot: () => Promise<void>
   onSaveReview: (finding: LeakFinding, decision: LeakFinding['decision']) => Promise<void>
-  onSaveAiDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') => Promise<void>
+  onSaveAiDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice', notice: string) => Promise<void>
 }
 
 export function LedgerView({

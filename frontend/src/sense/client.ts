@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import { isCalendarDate } from '../domain/dates'
 
-export type SenseLanguage = 'en' | 'hi'
+import type { SenseLanguage } from './languages'
+export type { SenseLanguage } from './languages'
 
 const transactionTypeSchema = z.enum(['income', 'expense', 'refund', 'transfer_in', 'transfer_out'])
+export const transactionTypes = transactionTypeSchema.options
 
 export const senseDraftSchema = z.strictObject({
   date: z.string().refine(isCalendarDate, 'Expected YYYY-MM-DD'),
@@ -34,11 +36,13 @@ const explainFinancesSchema = z.strictObject({
   topic: z.enum(['runway', 'available_funds']),
   focus: z.enum(['cash_projection', 'daily_allowance', 'remaining_headroom', 'allocation_breakdown']).optional(),
   transcript: z.string().trim().min(1).max(2000).optional(),
-})
+}).refine(({ topic, focus }) => !focus || (topic === 'runway'
+  ? focus === 'cash_projection' || focus === 'daily_allowance'
+  : focus === 'remaining_headroom' || focus === 'allocation_breakdown'))
 
 const needsClarificationSchema = z.strictObject({
   status: z.literal('needs_clarification'),
-  missingFields: z.array(z.enum(['amount', 'date', 'type', 'description_or_category', 'topic'])).min(1),
+  missingFields: z.array(z.enum(['amount', 'date', 'type', 'description_or_category', 'topic'])).min(1).max(5),
   transcript: z.string().trim().min(1).max(2000).optional(),
 })
 

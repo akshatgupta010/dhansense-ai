@@ -14,6 +14,7 @@ import {
 import type { RecordingSession } from '../sense/audio'
 import {
   SenseApiError,
+  transactionTypes,
   submitSenseText,
   submitSenseVoice,
 } from '../sense/client'
@@ -21,13 +22,15 @@ import type { SenseDraft, SenseLanguage, SenseResult } from '../sense/client'
 import { explainFinancesLocally, explainPurchaseResult } from '../sense/explanations'
 import type { TransactionInput } from '../storage/db'
 import { Field } from './EditorDialog'
-import { moneyInput, typeLabels } from './format'
+import { gatewayError, languages, languageTag, messages, normalizeDigits } from '../sense/languages'
+import type { Messages } from '../sense/languages'
+import { moneyInput } from './format'
 import './SensePanel.css'
 
 interface Props {
   snapshot: PlanningSnapshot
   today: string
-  onSaveDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') => Promise<void>
+  onSaveDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice', notice: string) => Promise<void>
   onOpenManual: () => void
   onOpenProfile: () => void
 }
@@ -43,14 +46,8 @@ interface EditableDraft {
   category: string
 }
 
-const samplePrompt = 'Aaj petrol pe 200 aur lunch pe 150 rupaye kharch kiye'
-
-const missingFieldLabels: Record<string, { en: string; hi: string }> = {
-  amount: { en: 'amount', hi: 'राशि' },
-  date: { en: 'date', hi: 'तिथि' },
-  type: { en: 'transaction type', hi: 'लेनदेन प्रकार' },
-  description_or_category: { en: 'description or category', hi: 'विवरण या श्रेणी' },
-  topic: { en: 'financial topic', hi: 'वित्तीय विषय' },
+function requestError(cause: unknown): keyof Messages {
+  return cause instanceof SenseApiError ? gatewayError(cause.code) : 'retry'
 }
 
 function toEditableDrafts(drafts: SenseDraft[]): EditableDraft[] {
@@ -77,13 +74,14 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
   const [wavClip, setWavClip] = useState<{ blob: Blob; label: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [draftError, setDraftError] = useState<{ id: string; field: string; message: string } | null>(null)
+  const [error, setError] = useState<keyof Messages | null>(null)
+  const [draftError, setDraftError] = useState<{ id: string; field: string; message: keyof Messages } | null>(null)
   const [result, setResult] = useState<SenseResult | null>(null)
   const [resultSource, setResultSource] = useState<'ai_text' | 'ai_voice'>('ai_text')
   const [drafts, setDrafts] = useState<EditableDraft[]>([])
   const sessionRef = useRef<RecordingSession | null>(null)
   const micRequestRef = useRef<symbol | null>(null)
+  const audioRequestRef = useRef<symbol | null>(null)
   const consentRef = useRef(consent)
   const languageRef = useRef(language)
 
@@ -97,6 +95,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
   useEffect(() => () => {
     micRequestRef.current = null
+    audioRequestRef.current = null
     consentRef.current = false
     sessionRef.current?.cancel()
     sessionRef.current = null
@@ -120,13 +119,13 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
   async function sendVoice(wavBlob: Blob, lang: SenseLanguage) {
     setBusy(true)
-    setError('')
+    setError(null)
     setResult(null)
     try {
       const response = await submitSenseVoice(wavBlob, lang)
       applyResult(response, 'ai_voice')
     } catch (cause) {
-      setError(cause instanceof SenseApiError ? cause.message : 'Voice processing failed. Try typing or manual entry.')
+      setError(requestError(cause))
     } finally {
       setBusy(false)
     }
@@ -134,17 +133,17 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
   async function processRecordedBlob(rawBlob: Blob) {
     setRecording(false)
-    setError('')
+    setError(null)
     setBusy(true)
     try {
       const wav = await convertBlobToWav16kMono(rawBlob)
-      setWavClip({ blob: wav, label: `Recorded clip (${Math.round(wav.size / 1024)} KB WAV)` })
+      setWavClip({ blob: wav, label: `WAV · ${Math.max(1, Math.round(wav.size / 1024))} KB` })
       if (consentRef.current) {
         const response = await submitSenseVoice(wav, languageRef.current)
         applyResult(response, 'ai_voice')
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not prepare audio recording.')
+      setError(cause instanceof SenseApiError ? requestError(cause) : 'audioError')
     } finally {
       setBusy(false)
     }
@@ -152,10 +151,11 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
   async function startRecording() {
     if (micRequestRef.current || sessionRef.current || recording || busy) return
+    audioRequestRef.current = null
     const request = Symbol()
     micRequestRef.current = request
     setRequestingMic(true)
-    setError('')
+    setError(null)
     setResult(null)
     setWavClip(null)
     setElapsed(0)
@@ -170,9 +170,9 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       }
       sessionRef.current = session
       setRecording(true)
-    } catch (cause) {
+    } catch {
       if (micRequestRef.current === request) {
-        setError(cause instanceof Error ? cause.message : 'Microphone access failed.')
+        setError('micError')
       }
     } finally {
       if (micRequestRef.current === request) {
@@ -189,9 +189,9 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     try {
       const rawBlob = await session.stop()
       await processRecordedBlob(rawBlob)
-    } catch (cause) {
+    } catch {
       setRecording(false)
-      setError(cause instanceof Error ? cause.message : 'Recording failed.')
+      setError('audioError')
     }
   }
 
@@ -199,31 +199,38 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    setError('')
+    const request = Symbol()
+    audioRequestRef.current = request
+    setError(null)
     setResult(null)
     setBusy(true)
     try {
       const wav = await convertBlobToWav16kMono(file)
-      setWavClip({ blob: wav, label: `${file.name} (${Math.round(wav.size / 1024)} KB WAV)` })
-    } catch (cause) {
+      if (audioRequestRef.current !== request) return
+      setWavClip({ blob: wav, label: `${file.name} (${Math.max(1, Math.round(wav.size / 1024))} KB WAV)` })
+    } catch {
+      if (audioRequestRef.current !== request) return
       setWavClip(null)
-      setError(cause instanceof Error ? cause.message : 'Could not convert this audio file.')
+      setError('audioError')
     } finally {
-      setBusy(false)
+      if (audioRequestRef.current === request) {
+        audioRequestRef.current = null
+        setBusy(false)
+      }
     }
   }
 
   async function submitTextForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || saving || recording || micRequestRef.current) return
-    setError('')
+    setError(null)
     if (!consent) {
-      setError('Tick the consent box before sending anything to Sarvam AI.')
+      setError('needConsent')
       return
     }
     if (mode === 'voice') {
       if (!wavClip) {
-        setError('Record or upload a short audio clip first.')
+        setError('audioError')
         return
       }
       await sendVoice(wavClip.blob, language)
@@ -231,7 +238,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     }
     const trimmed = text.trim()
     if (!trimmed) {
-      setError('Enter an expense, purchase question, or runway question.')
+      setError('message')
       return
     }
     setBusy(true)
@@ -240,7 +247,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       const response = await submitSenseText(trimmed, language)
       applyResult(response, 'ai_text')
     } catch (cause) {
-      setError(cause instanceof SenseApiError ? cause.message : 'Could not process your request. Try manual entry.')
+      setError(requestError(cause))
     } finally {
       setBusy(false)
     }
@@ -251,7 +258,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     setDrafts((prev) => prev.map((row) => row.id === id ? { ...row, ...patch } : row))
   }
 
-  function invalidDraft(id: string, field: string, message: string) {
+  function invalidDraft(id: string, field: string, message: keyof Messages) {
     setDraftError({ id, field, message })
     document.getElementById(`${id}-${field}`)?.focus()
   }
@@ -259,20 +266,20 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
   async function saveSelectedDrafts() {
     const chosen = drafts.filter((row) => row.selected)
     if (!chosen.length || saving) return
-    setError('')
+    setError(null)
     const inputs: TransactionInput[] = []
     for (const row of chosen) {
-      const parsed = parseRupees(row.amount)
+      const parsed = parseRupees(normalizeDigits(row.amount))
       if (parsed.status !== 'valid' || parsed.paise === 0) {
-        return invalidDraft(row.id, 'amount', 'Enter a positive rupee amount with up to two decimal places.')
+        return invalidDraft(row.id, 'amount', 'badAmount')
       }
       if (!isCalendarDate(row.date) || row.date > today) {
-        return invalidDraft(row.id, 'date', 'Choose today or an earlier date.')
+        return invalidDraft(row.id, 'date', 'badDate')
       }
       const desc = row.description.trim() || undefined
       const cat = row.category.trim() || undefined
       if (!desc && !cat) {
-        return invalidDraft(row.id, 'description', 'Enter a description or category.')
+        return invalidDraft(row.id, 'description', 'description_or_category')
       }
       inputs.push({
         date: row.date,
@@ -286,19 +293,19 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
     setSaving(true)
     try {
-      await onSaveDrafts(inputs, resultSource)
+      await onSaveDrafts(inputs, resultSource, `${t.saved}: ${inputs.length}`)
       setResult(null)
       setDrafts([])
       setText('')
       setWavClip(null)
-    } catch (cause) {
-      setError(cause instanceof RangeError ? cause.message : 'Could not save drafts to browser storage.')
+    } catch {
+      setError('saveError')
     } finally {
       setSaving(false)
     }
   }
 
-  const hi = language === 'hi'
+  const t = messages[language]
   const selectedCount = drafts.filter((row) => row.selected).length
   const ledgerMatches = new Map<string, Transaction>()
   if (drafts.length) {
@@ -313,28 +320,30 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       : null
 
   return (
-    <section className="panel sense-panel" id="sense-ai" tabIndex={-1} aria-labelledby="sense-heading">
+    <section lang={languageTag(language)} className="panel sense-panel" id="sense-ai" tabIndex={-1} aria-labelledby="sense-heading">
       <div className="sense-header">
         <div className="sense-intro">
           <i><Sparkles size={21} /></i>
           <div>
             <h2 id="sense-heading">Sense AI</h2>
-            <p>{hi
-              ? 'आवाज़ या टेक्स्ट से खर्च जोड़ें, खरीद जांचें, या उपलब्ध राशि समझें।'
-              : 'Add expenses, check a purchase, or explain your runway using voice or text.'}</p>
+            <p>{t.guide}</p>
           </div>
         </div>
         <div className="sense-controls">
-          <div className="sense-segmented" role="group" aria-label="Input mode">
+          <div className="sense-segmented" role="group" aria-label={t.message}>
             <button type="button" aria-pressed={mode === 'text'} disabled={busy || saving || recording || requestingMic}
-              onClick={() => { setMode('text'); setConsent(false); setError('') }}>Text</button>
+              onClick={() => { setMode('text'); setConsent(false); setError(null) }}>{t.text}</button>
             <button type="button" aria-pressed={mode === 'voice'} disabled={busy || saving || recording || requestingMic}
-              onClick={() => { setMode('voice'); setConsent(false); setError('') }}>Voice</button>
+              onClick={() => { setMode('voice'); setConsent(false); setError(null) }}>{t.voice}</button>
           </div>
-          <div className="sense-segmented" role="group" aria-label="Response language">
-            <button type="button" aria-pressed={language === 'en'} onClick={() => setLanguage('en')}>English</button>
-            <button type="button" lang="hi" aria-pressed={language === 'hi'} onClick={() => setLanguage('hi')}>हिन्दी</button>
-          </div>
+          <label className="sense-language">
+            {t.language}
+            <select value={language} onChange={event => setLanguage(event.target.value as SenseLanguage)}>
+              {languages.map(code => (
+                <option key={code} value={code} lang={languageTag(code)}>{messages[code].name}</option>
+              ))}
+            </select>
+          </label>
         </div>
       </div>
 
@@ -342,19 +351,19 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
         <fieldset className="sense-form" disabled={saving}>
           {mode === 'text' ? (
             <>
-              <label htmlFor="sense-message">{hi ? 'खर्च या सवाल' : 'Expense or question'}</label>
+              <label htmlFor="sense-message">{t.message}</label>
               <div className="sense-input-row">
                 <input type="text" value={text} maxLength={2000} disabled={busy}
                   id="sense-message"
-                  placeholder={hi ? 'आज खर्च किया…' : 'Today I spent…'}
-                  onChange={(event) => { setText(event.target.value); setError('') }} />
+                  placeholder={t.sample}
+                  onChange={(event) => { setText(event.target.value); setError(null) }} />
                 <button type="submit" className="primary" disabled={busy || !consent || !text.trim()}>
-                  {busy ? 'Analyzing…' : 'Analyze'}
+                  {busy ? t.working : t.analyze}
                 </button>
               </div>
               <button type="button" className="sense-chip" disabled={busy}
-                onClick={() => { setText(samplePrompt); setError('') }}>
-                Try example: “{samplePrompt}”
+                onClick={() => { setText(t.sample); setError(null) }}>
+                {t.example}: “{t.sample}”
               </button>
             </>
           ) : (
@@ -362,28 +371,28 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
               {recording ? (
                 <>
                   <button type="button" className="danger" onClick={() => void stopRecording()}>
-                    <Square size={15} /> {consent ? 'Stop & analyze' : 'Stop recording'}
+                    <Square size={15} /> {consent ? `${t.stop} & ${t.analyze}` : t.stop}
                   </button>
                   <span className="sense-recording">
                     <span className="sense-dot" aria-hidden="true" />
-                    <span role="status">Recording</span>
-                    <span aria-live="off">{elapsed}s / {MAX_RECORDING_SECONDS}s</span>
+                    <span role="status">{t.recording}</span>
+                    <span aria-live="off">{elapsed} / {MAX_RECORDING_SECONDS} s</span>
                   </span>
                 </>
               ) : (
                 <>
                   <button type="button" className="secondary" disabled={busy || requestingMic} onClick={() => void startRecording()}>
-                    <Mic size={16} /> {requestingMic ? 'Waiting for microphone…' : 'Record voice'}
+                    <Mic size={16} /> {requestingMic ? t.working : t.record}
                   </button>
                   <label className="sense-upload secondary">
-                    <Upload size={16} /> Upload audio
+                    <Upload size={16} /> {t.upload}
                     <input type="file" accept="audio/*" disabled={busy || requestingMic} onChange={(event) => void handleFileSelect(event)} />
                   </label>
                   {wavClip && (
                     <>
-                      <span className="sense-clip-badge">{wavClip.label}</span>
+                      <span className="sense-clip-badge"><bdi>{wavClip.label}</bdi></span>
                       <button type="submit" className="primary" disabled={busy || !consent}>
-                        {busy ? 'Transcribing…' : 'Transcribe & analyze'}
+                        {busy ? t.working : t.analyze}
                       </button>
                     </>
                   )}
@@ -395,12 +404,8 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
           {(mode === 'voice' || text.trim() || consent) && (
             <label className="sense-consent">
               <input type="checkbox" checked={consent} disabled={busy}
-                onChange={event => { setConsent(event.target.checked); setError('') }} />
-              <span lang={language}>
-                {hi
-                  ? 'केवल यह संदेश (या ऑडियो और ट्रांसक्रिप्ट) Sarvam AI को भेजा जाएगा। आपका पूरा लेज़र, बैलेंस या CSV कभी नहीं भेजा जाता। डेटा प्रतिधारण Sarvam की नीति के अधीन है।'
-                  : 'I agree to send this message or recording and its transcript to Sarvam AI. My ledger and CSV files stay here. Sarvam’s retention policy applies.'}
-              </span>
+                onChange={event => { setConsent(event.target.checked); setError(null) }} />
+              <span>{t.consent}</span>
             </label>
           )}
         </fieldset>
@@ -408,9 +413,9 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
 
       {error && (
         <div className="sense-result" role="alert">
-          <p className="error" style={{ marginTop: 0 }}><CircleAlert size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} />{error}</p>
+          <p className="error" style={{ marginTop: 0 }}><CircleAlert size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} />{t[error]}</p>
           <div className="sense-fallback">
-            <button type="button" className="text-button" onClick={onOpenManual}>Add transaction manually</button>
+            <button type="button" className="text-button" onClick={onOpenManual}>{t.manual}</button>
           </div>
         </div>
       )}
@@ -419,52 +424,51 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
         <div className="sense-result" aria-live="polite">
           {result.transcript && (
             <div className="sense-transcript">
-              <span>Transcribed by Sarvam Saaras v4</span>
-              {result.transcript}
+              <span>{t.transcript} · Sarvam Saaras v4</span>
+              <bdi>{result.transcript}</bdi>
             </div>
           )}
 
           {result.status === 'recognized' && result.intent === 'add_transactions' && (
             <>
-              <p><strong>{hi ? 'पुष्टि के लिए ड्राफ़्ट' : 'Review drafts before saving'}</strong> — {hi ? 'सेव करने से पहले बदलाव कर सकते हैं।' : 'Nothing is saved until you confirm.'}</p>
+              <p><strong>{t.review}</strong></p>
               <fieldset className="sense-review" disabled={saving}>
                 <ul className="sense-drafts">
                   {drafts.map((row, index) => {
-                    const errors = draftError?.id === row.id ? { [draftError.field]: draftError.message } : {}
-                    const parsed = parseRupees(row.amount)
+                    const errors = draftError?.id === row.id ? { [draftError.field]: t[draftError.message] } : {}
+                    const parsed = parseRupees(normalizeDigits(row.amount))
                     const match = parsed.status === 'valid'
                       ? ledgerMatches.get(transactionMatchKey({ ...row, amountPaise: parsed.paise }))
                       : undefined
                     return (
                       <li key={row.id} className="sense-draft">
                         <label className="draft-choice">
-                          <input type="checkbox" aria-label={`Select draft ${index + 1}: ${row.description || row.category || 'transaction'}`}
+                          <input type="checkbox" aria-label={`${t.draft} ${index + 1}: ${row.description || row.category}`}
                             checked={row.selected} onChange={event => updateDraft(row.id, { selected: event.target.checked })} />
-                          Draft {index + 1}
+                          {t.draft} {index + 1}
                         </label>
-                        <div className="sense-draft-grid" role="group" aria-label={`Draft ${index + 1}`}>
-                          <label className="field">Type
+                        <div className="sense-draft-grid" role="group" aria-label={`${t.draft} ${index + 1}`}>
+                          <label className="field">{t.type}
                             <select value={row.type}
                               onChange={event => updateDraft(row.id, { type: event.target.value as Transaction['type'] })}>
-                              {Object.entries(typeLabels).map(([value, label]) => (
-                                <option key={value} value={value}>{label}</option>
+                              {transactionTypes.map(value => (
+                                <option key={value} value={value}>{t[value]}</option>
                               ))}
                             </select>
                           </label>
-                          <Field name="amount" id={`${row.id}-amount`} label="Amount (₹)" value={row.amount}
+                          <Field name="amount" id={`${row.id}-amount`} label={`${t.amount} (₹)`} value={row.amount}
                             errors={errors} onChange={amount => updateDraft(row.id, { amount })} />
-                          <Field name="date" id={`${row.id}-date`} label="Date" kind="date" max={today} value={row.date}
+                          <Field name="date" id={`${row.id}-date`} label={t.date} kind="date" max={today} value={row.date}
                             errors={errors} onChange={date => updateDraft(row.id, { date })} />
-                          <Field name="description" id={`${row.id}-description`} label="Description" kind="text" maxLength={200}
+                          <Field name="description" id={`${row.id}-description`} label={t.description} kind="text" maxLength={200}
                             value={row.description} errors={errors} onChange={description => updateDraft(row.id, { description })} />
-                          <Field name="category" label="Category" kind="text" maxLength={80} value={row.category}
+                          <Field name="category" label={t.category} kind="text" maxLength={80} value={row.category}
                             errors={errors} onChange={category => updateDraft(row.id, { category })} />
-                          <Field name="merchant" label="Merchant (optional)" kind="text" maxLength={80} value={row.merchant}
+                          <Field name="merchant" label={t.merchant} kind="text" maxLength={80} value={row.merchant}
                             errors={errors} onChange={merchant => updateDraft(row.id, { merchant })} />
                           {match && (
                             <p className="warning sense-draft-warning" role="status">
-                              <CircleAlert size={16} /> Possible duplicate: same date, type, and amount as
-                              {' '}{match.description || match.category || 'a saved transaction'}. Keep selected only if it’s a separate payment.
+                              <CircleAlert size={16} /> <span>{t.duplicate}: <bdi>{match.description || match.category}</bdi></span>
                             </p>
                           )}
                         </div>
@@ -476,16 +480,16 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
               <div className="sense-result-actions">
                 <button type="button" className="primary" disabled={saving || selectedCount === 0}
                   onClick={() => void saveSelectedDrafts()}>
-                  <Check size={16} /> {saving ? 'Saving…' : `Save selected (${selectedCount})`}
+                  <Check size={16} /> {saving ? t.working : `${t.save} (${selectedCount})`}
                 </button>
                 <button type="button" className="secondary" disabled={saving}
-                  onClick={() => { setResult(null); setDrafts([]) }}>Discard</button>
+                  onClick={() => { setResult(null); setDrafts([]) }}>{t.discard}</button>
               </div>
             </>
           )}
 
           {localExplanation && (
-            <div className="sense-explanation" lang={language}>
+            <div className="sense-explanation">
               <h3>{localExplanation.title}</h3>
               <p>{localExplanation.summary}</p>
               {localExplanation.warning && (
@@ -499,33 +503,25 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
                 </dl>
               )}
               <div className="sense-result-actions" style={{ marginTop: 12 }}>
-                {localExplanation.facts.length === 0 && (
-                  <button type="button" className="text-button" onClick={onOpenProfile}>Update financial profile</button>
+                {localExplanation.needsProfile && (
+                  <button type="button" className="text-button" onClick={onOpenProfile}>{t.updateProfile}</button>
                 )}
-                <button type="button" className="secondary" onClick={() => setResult(null)}>Dismiss</button>
+                <button type="button" className="secondary" onClick={() => setResult(null)}>{t.dismiss}</button>
               </div>
             </div>
           )}
 
           {result.status === 'needs_clarification' && (
             <div className="sense-fallback">
-              <span>
-                {hi
-                  ? `कृपया ये जानकारी स्पष्ट करें: ${result.missingFields.map((key) => missingFieldLabels[key]?.hi ?? key).join(', ')}।`
-                  : `Please clarify: ${result.missingFields.map((key) => missingFieldLabels[key]?.en ?? key).join(', ')}.`}
-              </span>
-              <button type="button" className="text-button" onClick={onOpenManual}>Add manually</button>
+              <span>{t.clarify}: {result.missingFields.map(key => t[key]).join(', ')}</span>
+              <button type="button" className="text-button" onClick={onOpenManual}>{t.manual}</button>
             </div>
           )}
 
           {result.status === 'unsupported' && (
             <div className="sense-fallback">
-              <span>
-                {hi
-                  ? 'मैं तीन काम कर सकता हूँ: खर्च/आय जोड़ना, खरीद जांचना, या उपलब्ध राशि समझाना।'
-                  : 'I can help with three things: adding transactions, checking a purchase, or explaining your runway/available funds.'}
-              </span>
-              <button type="button" className="text-button" onClick={onOpenManual}>Add manually</button>
+              <span>{t.unsupported} {t.guide}</span>
+              <button type="button" className="text-button" onClick={onOpenManual}>{t.manual}</button>
             </div>
           )}
         </div>

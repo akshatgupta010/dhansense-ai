@@ -44,7 +44,7 @@ export function calculateMoneyRunway(snapshot: PlanningSnapshot, today: string) 
     return { status: 'unavailable' as const, balancePaise, message: 'Check your daily discretionary spending.' }
   }
 
-  const { horizon, days, dailyEssentialPaise, reservePaise, unallocatedPaise } = base
+  const { horizon, days, dailyEssentialPaise, reservePaise } = base
   const dailyPaise = dailyEssentialPaise + dailyDiscretionaryPaise
   const spendingPaise = dailyPaise * days
   const projectedCashPaise = base.balancePaise - horizon.totalPaise - spendingPaise
@@ -56,8 +56,6 @@ export function calculateMoneyRunway(snapshot: PlanningSnapshot, today: string) 
   return {
     ...base,
     dailyDiscretionaryPaise,
-    dailyAllowancePaise: Math.floor(Math.max(0, unallocatedPaise) / days),
-    planShortfallPaise: Math.max(0, -unallocatedPaise),
     projectedCashPaise,
     cashAfterReservePaise,
     projectedCashShortagePaise: Math.max(0, -projectedCashPaise),

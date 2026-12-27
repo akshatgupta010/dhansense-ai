@@ -156,9 +156,9 @@ function LedgerSession({ storage, switchDataset }: {
     }
   }
 
-  async function saveAiDrafts(drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') {
-    const count = await storage.addAiTransactions(drafts, source)
-    await refreshAfterCommit(`Saved ${count} ${count === 1 ? 'transaction' : 'transactions'} from Sense AI`)
+  async function saveAiDrafts(drafts: TransactionInput[], source: 'ai_text' | 'ai_voice', notice: string) {
+    await storage.addAiTransactions(drafts, source)
+    await refreshAfterCommit(notice)
   }
 
   async function saveReview(finding: LeakFinding, decision: LeakFinding['decision']) {
