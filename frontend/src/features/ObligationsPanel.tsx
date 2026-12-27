@@ -15,18 +15,16 @@ export function ObligationsPanel({ snapshot, today, open }: Props) {
   const { bills, horizon, error } = useMemo(() => calculateObligations(snapshot, today), [snapshot, today])
 
   return (
-    <section className="panel obligations" aria-labelledby="obligations-heading">
+    <section className="panel insight obligations" id="bills" tabIndex={-1} aria-labelledby="obligations-heading">
       <div className="section-heading">
-        <div>
-          <h2 id="obligations-heading">Obligations</h2>
-          {!bills.length ? <p>Track one-off bills like rent or fees.</p> : horizon ? (
-            <p><strong>{money(horizon.totalPaise)}</strong> unpaid before {displayDate(horizon.nextIncome)}</p>
-          ) : <p>{error ?? 'Set a future income date in your profile to see what’s due before then.'}</p>}
-        </div>
+        <h2 id="obligations-heading"><i><CalendarClock size={20} /></i>Bills</h2>
         <button className="secondary" onClick={() => open({ kind: 'obligation', mode: 'save' })}>
           <Plus size={17} /> Add bill
         </button>
       </div>
+      {!bills.length ? <p>No bills yet. Add upcoming rent, fees or other payments to your plan.</p> : horizon ? (
+        <p><strong>{money(horizon.totalPaise)}</strong> unpaid before {displayDate(horizon.nextIncome)}</p>
+      ) : <p>{error ?? 'Set a future income date in your profile to see what’s due before then.'}</p>}
       {bills.length > 0 && (
         <ul className="bill-list">
           {bills.map(({ bill, payment, status }) => (
@@ -39,8 +37,8 @@ export function ObligationsPanel({ snapshot, today, open }: Props) {
                 <span>Due <time dateTime={bill.dueDate}>{displayDate(bill.dueDate)}</time></span>
                 {payment && <span>Paid with {payment.description || payment.category} · {displayDate(payment.date)}</span>}
               </div>
-              <span className={`bill-status ${status.toLowerCase()}`}>{status}</span>
               <strong className="bill-amount">{money(bill.amountPaise)}</strong>
+              <span className={`bill-status ${status.toLowerCase()}`}>{status}</span>
               {!payment && (
                 <button className="settle" aria-label={`Settle ${bill.label}`}
                   onClick={() => open({ kind: 'obligation', mode: 'settle', bill })}>
@@ -48,9 +46,9 @@ export function ObligationsPanel({ snapshot, today, open }: Props) {
                 </button>
               )}
               <div className="row-buttons">
-                <button aria-label={`Edit bill ${bill.label}`}
+                <button title="Edit bill" aria-label={`Edit bill ${bill.label}`}
                   onClick={() => open({ kind: 'obligation', mode: 'save', bill })}><Pencil size={16} /></button>
-                <button aria-label={`Delete bill ${bill.label}`}
+                <button title="Delete bill" aria-label={`Delete bill ${bill.label}`}
                   onClick={() => open({ kind: 'obligation', mode: 'delete', bill })}><Trash2 size={16} /></button>
               </div>
             </li>

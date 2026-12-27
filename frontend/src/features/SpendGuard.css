@@ -1,77 +1,49 @@
-.spend-guard {
-  margin-top: 24px;
-  padding: 22px 28px;
+.purchase-header form, .decision, .missing-settings { display: flex; align-items: center; gap: 10px; }
+.purchase-header form { align-items: end; flex-wrap: wrap; margin-top: 20px; }
+.purchase-header .field { flex: 1 1 160px; }
+.purchase-header .text-button { margin-bottom: -10px; }
+.spending-room {
+  display: grid;
+  gap: 4px;
+  margin-top: 16px;
+  background: var(--surface-recessed);
+  border-radius: var(--radius-control);
+  padding: 16px;
 }
-
-.purchase-header, .purchase-intro, .purchase-header form, .cash-impact,
-.decision, .missing-settings {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.purchase-header, .missing-settings {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.purchase-intro i {
-  width: 42px;
-  height: 42px;
-  flex: none;
-  background: #f1eeff;
-  color: var(--purple);
-  border-radius: 13px;
-}
-
-.purchase-intro p, .purchase-numbers dt, .plan-basis p, .purchase-note {
-  font-size: 14px;
-  color: var(--muted);
-  margin-top: 4px;
-}
-
-.purchase-header form { align-items: end; }
-.purchase-header .field { width: 180px; }
+.spending-room strong { font-size: 27px; letter-spacing: -.025em; }
+.spending-room span, .spending-room p:not(.warning) { font-size: 13px; color: var(--text-secondary); }
 .price-input { position: relative; }
-.price-input span { position: absolute; left: 12px; top: 10px; font-size: 16px; color: var(--muted); }
-.purchase-header .price-input input { padding-left: 30px; }
+.price-input span { position: absolute; left: 13px; top: 10px; font-size: 16px; color: var(--text-secondary); }
+.purchase-header .price-input input { padding-left: 32px; }
 .purchase-result {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--border-subtle);
   margin-top: 20px;
-  padding-top: 19px;
+  padding-top: 18px;
   overflow-wrap: anywhere;
 }
-
-.cash-impact { flex-wrap: wrap; gap: 6px 24px; font-size: 14px; }
-.decision { gap: 7px; }
-.decision.over { color: var(--red); }
-.decision.fits { color: var(--green); }
-.purchase-result h3 { margin-top: 16px; }
+.cash-impact { display: grid; gap: 6px; }
+.cash-impact p, .purchase-numbers div { display: flex; justify-content: space-between; gap: 10px; color: var(--text-secondary); }
+.cash-impact strong, .purchase-numbers dd { color: var(--text-primary); text-align: right; }
+.decision { gap: 8px; }
+.decision.over { color: var(--status-caution); }
+.decision.fits { color: var(--status-positive); }
+.cash-impact .decision { margin-top: 8px; font-weight: 550; text-align: left; }
+.cash-impact .decision.over { color: var(--status-critical); }
+.purchase-result h3 { margin-top: 8px; }
 .purchase-numbers {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  background: #f7f7fc;
-  padding: 12px 18px 16px;
-  margin: 14px 0 18px;
-  border-radius: 12px;
+  gap: 6px;
+  background: var(--surface-recessed);
+  padding: 14px 16px;
+  margin: 16px 0;
+  border-radius: var(--radius-control);
 }
-.purchase-numbers dd { margin: 3px 0 0; font-size: 21px; font-weight: 650; }
-.plan-basis, .missing-settings { font-size: 14px; }
-.missing-settings .text-button { padding: 4px 0; }
-.cash-impact + .missing-settings { margin-top: 14px; }
+.plan-basis p, .purchase-note { color: var(--text-secondary); margin-top: 6px; }
+.missing-settings { flex-wrap: wrap; gap: 0; }
+.cash-impact + .missing-settings { margin-top: 12px; }
 .purchase-note { font-size: 13px; margin-top: 12px; }
 
-@media (max-width: 820px) {
-  .spend-guard { margin-top: 16px; padding: 18px; }
-  .purchase-header form { width: 100%; }
-  .purchase-header .field { flex: 1; min-width: 0; }
-}
-
-@media (max-width: 560px) {
-  .purchase-header form { display: grid; grid-template-columns: 1fr; }
-  .purchase-header .field { width: 100%; }
-  .purchase-numbers { grid-template-columns: 1fr; gap: 8px; padding: 12px; }
-  .purchase-numbers div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-  .purchase-numbers dd { font-size: 16px; text-align: right; }
+@media (max-width: 480px), (min-width: 841px) and (max-width: 920px) {
+  .purchase-header form { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .purchase-numbers { padding: 12px; }
 }

@@ -93,8 +93,10 @@ function CsvPreview({ rows, selected, onSelect, onEdit }: PreviewProps) {
           const key = provenance.importRowKey
           return (
             <li key={key}>
-              <input type="checkbox" aria-label={`Import line ${draft.line}`} disabled={!selectable(row)}
-                checked={selected.has(key)} onChange={() => toggle(key)} />
+              <label>
+                <input type="checkbox" aria-label={`Import line ${draft.line}`} disabled={!selectable(row)}
+                  checked={selected.has(key)} onChange={() => toggle(key)} />
+              </label>
               <div className="csv-details">
                 <strong>Line {draft.line} · {fields.description || fields.category || 'No description'}</strong>
                 <p>{[fields.date, fields.type, fields.merchant, fields.category, provenance.sourceRef].filter(Boolean).join(' · ')}</p>
@@ -212,7 +214,7 @@ export function CsvImport({ storage, today, onClose, onCommitted }: Props) {
   const action = editing ? 'Apply correction' : reviewing ? `Import selected (${selected.size})` : 'Preview CSV'
   return (
     <EditorDialog className={reviewing && !editing ? 'csv-preview' : 'csv-import'}
-      title={title} action={action} errors={{ form: error }} busy={busy}
+      title={title} action={action} errors={{ form: error }} busy={busy} sample={storage.dataset === 'demo'}
       disableSubmit={!file || (reviewing && !editing && !selected.size)}
       busyLabel={reviewing ? 'Importing…' : 'Reading…'}
       onSubmit={submit} onClose={onClose} onBack={reviewing ? back : undefined}>
@@ -233,7 +235,7 @@ export function CsvImport({ storage, today, onClose, onCommitted }: Props) {
       </div>
       {editing ? <RowFields draft={editing} /> : reviewing && (
         <>
-          <p><strong>{file?.name}</strong> · {storage.dataset === 'personal' ? 'Personal' : 'Demo'} ledger</p>
+          <p><strong>{file?.name}</strong> · {storage.dataset === 'personal' ? 'Personal' : 'Sample'} ledger</p>
           <p>Only checked rows will be saved. Select possible overlaps only if they’re separate payments.</p>
           <CsvPreview rows={preview} selected={selected} onSelect={setSelected}
             onEdit={(draft) => { setError(''); setEditing(draft) }} />

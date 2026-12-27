@@ -36,21 +36,22 @@ function ProfileFields({ profile, today, errors }: {
 }) {
   return (
     <>
-      <p>Use your balance at the start of the opening date (00:00 IST). Transactions from that day count.</p>
+      <p>Enter what you had at the start of the opening date (midnight IST), before any transactions that day. Use a date you know, not an estimate of your current balance.</p>
       <div className="form-grid">
         <Field name="openingBalancePaise" label="Opening balance" value={profile?.openingBalancePaise} errors={errors} />
         <Field name="balanceDate" label="Opening date" kind="date" value={profile?.balanceDate ?? today}
           max={today} errors={errors} />
       </div>
       <h3>Planning details <span>Optional</span></h3>
-      <p>These don’t change recorded cash. Leave unknown estimates blank.</p>
+      <p>Use daily estimates excluding bills you list separately. Leave unknown amounts blank. Enter 0 only if you expect no spending.</p>
       <div className="form-grid">
         <Field name="nextIncomeDate" label="Next income date" kind="date" value={profile?.nextIncomeDate} errors={errors} />
         <Field name="expectedIncomePaise" label="Expected income" value={profile?.expectedIncomePaise} errors={errors} />
         <Field name="dailyEssentialPaise" label="Daily essentials" value={profile?.dailyEssentialPaise} errors={errors} />
-        <Field name="dailyDiscretionaryPaise" label="Daily discretionary" value={profile?.dailyDiscretionaryPaise} errors={errors} />
+        <Field name="dailyDiscretionaryPaise" label="Daily discretionary spending" value={profile?.dailyDiscretionaryPaise} errors={errors} />
         <Field name="reservePaise" label="Savings reserve" value={profile?.reservePaise} errors={errors} />
       </div>
+      <p>Your reserve is the amount you want to protect until payday. Expected income won’t be counted until recorded.</p>
     </>
   )
 }
@@ -198,7 +199,7 @@ export function LedgerEditor({ editor, today, snapshot, storage, onClose, onComm
   }
 
   return (
-    <EditorDialog title={title} action={action} busy={busy} errors={errors}
+    <EditorDialog title={title} action={action} busy={busy} errors={errors} sample={storage.dataset === 'demo'}
       danger={editor.kind === 'delete'} onClose={onClose} onSubmit={submit}
       onBack={preview ? () => setPreview(null) : undefined}>
       <div hidden={!!preview}>

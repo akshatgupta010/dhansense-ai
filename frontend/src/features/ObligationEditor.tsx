@@ -99,7 +99,7 @@ export function ObligationEditor({ editor, today, snapshot, storage, onClose, on
   }
 
   return (
-    <EditorDialog title={title} action={action} busy={busy} stale={stale} errors={errors}
+    <EditorDialog title={title} action={action} busy={busy} stale={stale} errors={errors} sample={storage.dataset === 'demo'}
       danger={editor.mode === 'delete'} onClose={onClose} onSubmit={submit}>
       {editor.mode === 'save' && (
         <>
@@ -131,7 +131,8 @@ export function ObligationEditor({ editor, today, snapshot, storage, onClose, on
             <>
               <p>Link a recorded expense without deducting it again.</p>
               <label className="field payment-select">Matching expense
-                <select name="expense" defaultValue="" aria-invalid={!!errors.expense}>
+                <select name="expense" defaultValue="" aria-invalid={!!errors.expense}
+                  aria-describedby={errors.expense ? 'expense-error' : undefined}>
                   <option value="" disabled>Select an expense</option>
                   {candidates.map((row) => (
                     <option key={row.id} value={row.id}>
@@ -140,7 +141,7 @@ export function ObligationEditor({ editor, today, snapshot, storage, onClose, on
                     </option>
                   ))}
                 </select>
-                {errors.expense && <small role="alert">{errors.expense}</small>}
+                {errors.expense && <small id="expense-error" role="alert">{errors.expense}</small>}
               </label>
             </>
           ) : (

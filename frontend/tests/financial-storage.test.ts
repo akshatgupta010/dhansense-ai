@@ -5,6 +5,8 @@ import { createFinancialStorage, StaleRecordError } from '../src/storage/db'
 import { exportSnapshot } from '../src/storage/backup'
 import { calculateLedger } from '../src/domain/ledger'
 import { calculateMoneyLeak } from '../src/domain/moneyLeak'
+import { checkPurchase } from '../src/domain/spendGuard'
+import { indiaBusinessDate } from '../src/domain/dates'
 import { calculateObligations } from '../src/domain/obligations'
 import { csvHeader, parseCsv } from '../src/ingestion/csv'
 import { reviewCsv } from '../src/ingestion/review'
@@ -39,8 +41,8 @@ const anotherId = 'c599c399-d843-4c85-8bfd-ebe34b5d0de1'
 const opening = { balanceDate: '2025-12-20', openingBalancePaise: 500000 }
 const expense = { type: 'expense', date: '2025-12-21', amountPaise: 50000, description: 'Books' } as const
 
-function openStorage(dataset: Dataset) {
-  const storage = createFinancialStorage(dataset)
+function openStorage(dataset: Dataset, seedDemo = false) {
+  const storage = createFinancialStorage(dataset, { seedDemo })
   closeConnections.push(storage.close)
   return storage
 }
@@ -55,6 +57,51 @@ async function openFixtureWriter(dataset: Dataset) {
 afterEach(async () => {
   for (const close of closeConnections.splice(0)) close()
   await Promise.all(Object.values(databases).map((name) => Dexie.delete(name)))
+})
+
+describe('first-use sample ledger', () => {
+  it('seeds only the demo database, once, even with two simultaneous readers', async () => {
+    const personal = openStorage('personal', true)
+    const empty = await personal.readSnapshot()
+    expect(empty).toEqual({ profile: null, transactions: [], obligations: [], reviews: [] })
+    await expect(personal.previewSampleReset()).rejects.toThrow(RangeError)
+    const demo = openStorage('demo', true)
+    const second = openStorage('demo', true)
+    const [initial, concurrent] = await Promise.all([demo.readSnapshot(), second.readSnapshot()])
+    expect(concurrent).toEqual(initial)
+    const today = indiaBusinessDate(new Date())
+    expect(checkPurchase(initial, today, 300_000)).toMatchObject({
+      status: 'ready', cash: { recordedPaise: 1_000_000, afterPaise: 700_000 },
+      plan: { days: 10, billsPaise: 400_000, unallocatedBeforePaise: 250_000, shortfallPaise: 50_000 },
+    })
+    expect(calculateMoneyLeak(initial, today).findings.map(item => item.kind).sort())
+      .toEqual(['duplicate', 'monthly'])
+    expect(await personal.readSnapshot()).toEqual(empty)
+  })
+
+  it('keeps edits and intentional clears on reopen, and requires a current reset preview', async () => {
+    const personal = openStorage('personal')
+    await personal.addTransaction(expense)
+    const original = await personal.readSnapshot()
+    const demo = openStorage('demo', true)
+    const initial = await demo.readSnapshot()
+    const reset = await demo.previewSampleReset()
+    await demo.deleteTransaction(initial.transactions[0])
+    await expect(reset.confirm()).rejects.toBeInstanceOf(StaleRecordError)
+    const edited = await demo.readSnapshot()
+    demo.close()
+    const reopened = openStorage('demo', true)
+    expect(await reopened.readSnapshot()).toEqual(edited)
+    await (await reopened.previewClear()).confirm()
+    reopened.close()
+    const cleared = openStorage('demo', true)
+    expect(await cleared.readSnapshot()).toEqual({ profile: null, transactions: [], obligations: [], reviews: [] })
+    const preview = await cleared.previewSampleReset()
+    expect((await cleared.readSnapshot()).profile).toBeNull()
+    await preview.confirm()
+    expect((await cleared.readSnapshot()).transactions).toHaveLength(initial.transactions.length)
+    expect(await personal.readSnapshot()).toEqual(original)
+  })
 })
 
 describe('ledger writes', () => {

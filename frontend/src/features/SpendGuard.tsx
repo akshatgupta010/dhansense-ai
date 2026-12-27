@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowRight, CircleAlert, CircleCheck, ShieldCheck } from 'lucide-react'
 import { parseRupees } from '../domain/money'
+import { calculatePlanningBase } from '../domain/planning'
 import type { PlanningSnapshot } from '../domain/records'
 import { checkPurchase } from '../domain/spendGuard'
 import type { PurchasePlan } from '../domain/spendGuard'
@@ -11,6 +12,7 @@ import './SpendGuard.css'
 interface Props {
   snapshot: PlanningSnapshot
   today: string
+  demo: boolean
   refreshSnapshot: () => Promise<void>
   openProfile: () => void
 }
@@ -39,13 +41,17 @@ function PlanSummary({ plan }: { plan: PurchasePlan }) {
   )
 }
 
-export function SpendGuard({ snapshot, today, refreshSnapshot, openProfile }: Props) {
+export function SpendGuard({ snapshot, today, refreshSnapshot, openProfile, demo }: Props) {
   const [price, setPrice] = useState('')
   const [checkedPaise, setCheckedPaise] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const result = useMemo(
     () => checkedPaise === null ? null : checkPurchase(snapshot, today, checkedPaise),
+    [checkedPaise, snapshot, today],
+  )
+  const plan = useMemo(
+    () => checkedPaise === null ? calculatePlanningBase(snapshot, today) : null,
     [checkedPaise, snapshot, today],
   )
   const lastChange = snapshot.profile?.ledgerUpdatedAt
@@ -74,21 +80,16 @@ export function SpendGuard({ snapshot, today, refreshSnapshot, openProfile }: Pr
   }
 
   return (
-    <section className="panel spend-guard" aria-labelledby="spendguard-heading">
+    <section className="panel insight spend-guard" aria-labelledby="spendguard-heading">
       <div className="purchase-header">
-        <div className="purchase-intro">
-          <i><ShieldCheck size={23} /></i>
-          <div>
-            <h2 id="spendguard-heading">SpendGuard</h2>
-            <p>Check an unplanned purchase without adding an expense.</p>
-          </div>
-        </div>
+        <h2 id="spendguard-heading"><i><ShieldCheck size={21} /></i>SpendGuard</h2>
+        <p className="insight-caption">Check if a purchase fits your plan without adding an expense.</p>
         <form onSubmit={submit}>
           <label className="field">
             Purchase amount
             <span className="price-input">
               <span aria-hidden="true">₹</span>
-              <input value={price} inputMode="decimal" placeholder="0.00" disabled={busy}
+              <input id="purchase-price" value={price} inputMode="decimal" placeholder="0.00" disabled={busy}
                 aria-invalid={!!error} aria-describedby={error ? 'purchase-error' : undefined}
                 onChange={(event) => {
                   setPrice(event.target.value)
@@ -101,8 +102,22 @@ export function SpendGuard({ snapshot, today, refreshSnapshot, openProfile }: Pr
             {busy ? 'Checking…' : 'Check purchase'} <ArrowRight size={17} />
           </button>
         </form>
+        {demo && plan?.status === 'ready' && <button className="text-button" disabled={busy} onClick={() => {
+          setError('')
+          setPrice('3000')
+          document.getElementById('purchase-price')?.focus()
+        }}>Try ₹3,000 as an example</button>}
       </div>
       {error && <p className="error" id="purchase-error" role="alert">{error}</p>}
+      {plan?.status === 'ready' && (
+        <div className="spending-room">
+          <span>Unallocated until {displayDate(plan.horizon.nextIncome)}</span>
+          <strong>{money(plan.unallocatedPaise)}</strong>
+          {plan.unallocatedPaise < 0
+            ? <p className="warning">Your plan is already short before this purchase.</p>
+            : <p>{plan.unallocatedPaise === 0 ? 'No extra money remains' : 'What’s left'} after bills, essentials and your savings reserve.</p>}
+        </div>
+      )}
       <div aria-live="polite">
         {result && (
           <div className="purchase-result">

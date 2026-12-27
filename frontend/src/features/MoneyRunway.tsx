@@ -51,12 +51,16 @@ export function MoneyRunway({ snapshot, today, openProfile }: Props) {
           <>
             {result.balancePaise !== null && <p className="insight-caption">Recorded cash: {money(result.balancePaise)}</p>}
             {result.status === 'incomplete'
-              ? <p className="insight-caption">To project cash until payday, enter {new Intl.ListFormat('en-IN').format(result.missing)}.</p>
+              ? <p className="insight-caption">{result.balancePaise === null
+                ? 'Set up your balance, payday and spending estimates to see how long your money could last.'
+                : <>To project cash until payday, enter {new Intl.ListFormat('en-IN').format(result.missing)}.</>}</p>
               : <p className="error">Forecast unavailable. {result.message}</p>}
           </>
         )}
       </div>
-      <button className="text-button" onClick={openProfile}>Edit financial profile <ArrowRight size={16} /></button>
+      <button className="text-button" onClick={openProfile}>
+        {result.balancePaise === null ? 'Set up forecast' : 'Edit financial profile'} <ArrowRight size={16} />
+      </button>
     </section>
   )
 }

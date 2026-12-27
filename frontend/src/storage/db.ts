@@ -10,6 +10,7 @@ import type { FinancialProfile, FindingReview, Obligation, Transaction } from '.
 import { reviewCsv, selectable } from '../ingestion/review'
 import type { ReviewedRow } from '../ingestion/review'
 import { exportSnapshot, readBackup, summarize, validateBackup } from './backup'
+import { sampleBackup } from './sample'
 
 const databaseNames = {
   personal: 'dhansense-personal',
@@ -62,8 +63,20 @@ class FinancialDatabase extends Dexie {
   }
 }
 
-export function createFinancialStorage(dataset: Dataset) {
+export function createFinancialStorage(dataset: Dataset, options: { seedDemo?: boolean } = {}) {
   const db = new FinancialDatabase(dataset)
+
+  async function insertSnapshot(data: FinancialSnapshot) {
+    if (data.profile) await db.profile.add(data.profile)
+    await db.transactions.bulkAdd(data.transactions)
+    await db.obligations.bulkAdd(data.obligations)
+    await db.reviews.bulkAdd(data.reviews)
+  }
+
+  if (dataset === 'demo' && options.seedDemo) {
+    // Dexie runs populate in the first creation transaction, not after a clear.
+    db.on('populate', () => insertSnapshot(sampleBackup().data))
+  }
 
   async function saveProfile(
     input: ProfileInput,
@@ -326,11 +339,7 @@ export function createFinancialStorage(dataset: Dataset) {
           if (JSON.stringify(await readStores()) !== expected) throw new StaleRecordError()
           const data = backup && validateBackup(backup, dataset).data
           await Promise.all(stores.map(store => store.clear()))
-          if (!data) return
-          if (data.profile) await db.profile.add(data.profile)
-          await db.transactions.bulkAdd(data.transactions)
-          await db.obligations.bulkAdd(data.obligations)
-          await db.reviews.bulkAdd(data.reviews)
+          if (data) await insertSnapshot(data)
         })
       },
     }
@@ -345,6 +354,10 @@ export function createFinancialStorage(dataset: Dataset) {
       return prepareChange(await readBackup(file, dataset))
     },
     previewClear: () => prepareChange(null),
+    async previewSampleReset() {
+      if (dataset !== 'demo') throw new RangeError('Sample data cannot replace personal records.')
+      return prepareChange(sampleBackup())
+    },
     importCsv,
     addAiTransactions,
     readSnapshot,

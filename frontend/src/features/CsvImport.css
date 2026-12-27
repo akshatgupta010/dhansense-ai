@@ -3,7 +3,7 @@
   padding: 12px;
   margin: 14px 0 18px;
   border-radius: 9px;
-  background: #f3f4fa;
+  background: var(--surface-recessed);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -12,8 +12,6 @@
 .csv-import textarea {
   font: inherit;
   color: inherit;
-  border: 1px solid #dadeea;
-  border-radius: 9px;
   padding: 10px 12px;
   resize: vertical;
   min-height: 44px;
@@ -30,10 +28,6 @@
   font-size: 14px;
 }
 .csv-tools select {
-  background: white;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px;
   margin-right: auto;
 }
 .csv-tools button, .csv-rows button { padding: 7px 4px; }
@@ -42,7 +36,7 @@
   list-style: none;
   max-height: 44dvh;
   overflow: auto;
-  border-block: 1px solid var(--line);
+  border-block: 1px solid var(--border-subtle);
 }
 .csv-rows li {
   display: grid;
@@ -51,19 +45,19 @@
   gap: 12px;
   padding: 14px 6px;
 }
-.csv-rows li + li { border-top: 1px solid var(--line); }
-.csv-rows input { width: 17px; height: 17px; margin: 3px 0; accent-color: var(--purple); }
+.csv-rows li + li { border-top: 1px solid var(--border-subtle); }
+.csv-rows label { display: flex; align-items: center; justify-content: center; min-height: 44px; margin: -10px -8px 0; cursor: pointer; }
 .csv-rows li > strong { text-align: right; }
 .csv-details { overflow-wrap: anywhere; }
 .csv-details p { font-size: 13px; }
 .csv-status { display: inline-block; font-size: 13px; font-weight: 650; margin-top: 4px; }
-.csv-status.ready { color: var(--green); }
-.csv-status.repeat { color: var(--muted); }
-.csv-status.invalid, .csv-status.conflict { color: var(--red); }
-.csv-status.overlap { color: #935708; }
+.csv-status.ready { color: var(--status-positive); }
+.csv-status.repeat { color: var(--text-muted); }
+.csv-status.invalid, .csv-status.conflict { color: var(--status-critical); }
+.csv-status.overlap { color: var(--status-caution); }
 .csv-preview .actions { margin-top: 16px; }
 @media (max-width: 560px) {
-  .csv-rows li { grid-template-columns: 18px minmax(0, 1fr) minmax(0, 30%); gap: 6px; }
+  .csv-rows li { grid-template-columns: 20px minmax(0, 1fr) minmax(0, 30%); gap: 8px; }
   .csv-details { grid-row: span 2; }
   .csv-rows button { grid-column: 3; justify-self: end; }
   .csv-preview .actions { gap: 5px; }

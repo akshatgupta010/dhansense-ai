@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronDown, CircleAlert, ListFilter,
-  FileUp, Pencil, ReceiptText, RotateCcw, Search, Trash2, Wallet,
+  FileUp, FlaskConical, LockKeyhole, Pencil, Plus, ReceiptText, RotateCcw, Search, Trash2, Wallet,
 } from 'lucide-react'
 import { calculateLedger, isInflow } from '../domain/ledger'
 import type { FinancialSnapshot } from '../storage/db'
@@ -16,17 +16,24 @@ import type { LeakFinding } from '../domain/moneyLeak'
 import './Insights.css'
 import type { TransactionInput } from '../storage/db'
 import { displayDate, displayTime, money, typeLabels } from './format'
+import walletArt from '../assets/wallet.webp'
 
 interface Props {
   snapshot: FinancialSnapshot
   today: string
+  welcome: boolean
+  demo: boolean
+  onTrySample: () => void
+  onRestore: () => void
   open: (editor: Editor | BillAction | { kind: 'csv' }) => void
   refreshSnapshot: () => Promise<void>
   onSaveReview: (finding: LeakFinding, decision: LeakFinding['decision']) => Promise<void>
   onSaveAiDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') => Promise<void>
 }
 
-export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDrafts, onSaveReview }: Props) {
+export function LedgerView({
+  snapshot, today, welcome, demo, onTrySample, onRestore, open, refreshSnapshot, onSaveAiDrafts, onSaveReview,
+}: Props) {
   const { profile, transactions } = snapshot
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
@@ -34,6 +41,9 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
     () => calculateLedger(profile, transactions, today), [profile, transactions, today],
   )
   const query = search.trim().toLowerCase()
+  const openProfile = () => open({ kind: 'profile' })
+  const needsPayday = !profile?.nextIncomeDate || profile.nextIncomeDate <= today
+  const needsEstimates = profile?.dailyEssentialPaise === undefined || profile.reservePaise === undefined
   const rows = transactions.filter((row) =>
     (!filter || row.type === filter) &&
     [row.description, row.category, row.merchant].some((value) => value?.toLowerCase().includes(query)),
@@ -41,14 +51,30 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
 
   return (
     <>
-      <div className="overview">
+      {welcome ? (
+        <section className="panel welcome" aria-labelledby="welcome-title">
+          <div className="welcome-copy">
+            <h2 id="welcome-title">See what you can spend<br /> before payday.</h2>
+            <p>Plan for bills, protect your savings and check purchases before you make them.</p>
+            <div className="welcome-actions">
+              <button className="primary" onClick={openProfile}>Set up my finances <ArrowRight size={17} /></button>
+              <button className="secondary" onClick={onTrySample}><FlaskConical size={16} /> Try with sample data</button>
+            </div>
+            <div className="welcome-note">
+              <span><LockKeyhole size={14} /> Stored in this browser only</span>
+              <button className="text-button" onClick={onRestore}>Restore a backup</button>
+            </div>
+          </div>
+          <img src={walletArt} width="960" height="640" alt="" />
+        </section>
+      ) : <div className="overview">
         <section className="balance">
           <div className="balance-label"><Wallet size={20} /> Recorded balance</div>
           {balancePaise === null ? (
             <>
               <strong className="amount">Not set</strong>
               <p>Set your starting balance to track your money.</p>
-              <button className="white" onClick={() => open({ kind: 'profile' })}>
+              <button className="text-button" onClick={openProfile}>
                 Set opening balance <ArrowRight size={17} />
               </button>
               {profile?.ledgerUpdatedAt && (
@@ -63,6 +89,13 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
                 {profile?.balanceDate && <span>Opening date: {displayDate(profile.balanceDate)}</span>}
                 {profile?.ledgerUpdatedAt && <span>Last ledger change: {displayTime(profile.ledgerUpdatedAt)}</span>}
               </div>
+              {needsPayday || needsEstimates ? (
+                <button className="text-button" onClick={openProfile}>
+                  {needsPayday ? 'Update next payday' : 'Complete planning details'} <ArrowRight size={16} />
+                </button>
+              ) : (
+                <a className="text-button" href="#purchase-price">Check a purchase <ArrowRight size={16} /></a>
+              )}
             </>
           )}
         </section>
@@ -84,32 +117,39 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
             <div><span>Transfers out</span><strong>{money(totals.transfer_out)}</strong></div>
           </div>
         </section>
-      </div>
+      </div>}
       {profile?.nextIncomeDate && profile.nextIncomeDate <= today && (
-        <p className="warning"><CircleAlert size={18} />Update your next income date before planning ahead.</p>
+        <p className="warning"><CircleAlert size={18} />{demo
+          ? 'Payday has passed. Update the profile or reset the example in Manage sample data.'
+          : 'Update your next income date before planning ahead.'}</p>
       )}
-      <SensePanel snapshot={snapshot} today={today} onSaveDrafts={onSaveAiDrafts}
-        onOpenManual={() => open({ kind: 'transaction' })}
-        onOpenProfile={() => open({ kind: 'profile' })} />
-      <SpendGuard snapshot={snapshot} today={today} refreshSnapshot={refreshSnapshot}
-        openProfile={() => open({ kind: 'profile' })} />
       <div className="insights">
-        <MoneyRunway snapshot={snapshot} today={today} openProfile={() => open({ kind: 'profile' })} />
+        <SpendGuard snapshot={snapshot} today={today} refreshSnapshot={refreshSnapshot}
+          openProfile={openProfile} demo={demo} />
+        <MoneyRunway snapshot={snapshot} today={today} openProfile={openProfile} />
+      </div>
+      <div className="insights">
+        <ObligationsPanel snapshot={snapshot} today={today} open={open} />
         <MoneyLeak snapshot={snapshot} today={today} onSaveReview={onSaveReview} />
       </div>
-      <ObligationsPanel snapshot={snapshot} today={today} open={open} />
-      <section className="panel history">
+      <SensePanel snapshot={snapshot} today={today} onSaveDrafts={onSaveAiDrafts}
+        onOpenManual={() => open({ kind: 'transaction' })}
+        onOpenProfile={openProfile} />
+      <section className="panel history" id="transactions" tabIndex={-1} aria-labelledby="history-title">
         <div className="section-heading">
           <div className="section-heading transaction-heading">
-            <h2>Transactions</h2>
+            <h2 id="history-title">Transactions</h2>
             <button className="secondary" onClick={() => open({ kind: 'csv' })}>
               <FileUp size={16} /> Import CSV
+            </button>
+            <button className="text-button" onClick={() => open({ kind: 'transaction' })}>
+              <Plus size={16} /> Add entry
             </button>
           </div>
           <div className="tools">
             <label className="search">
               <Search size={17} />
-              <input type="search" aria-label="Search transactions" placeholder="Search transactions"
+              <input type="search" aria-label="Search transactions" placeholder="Search"
                 value={search} onChange={(event) => setSearch(event.target.value)} />
             </label>
             <label className="filter">
@@ -146,9 +186,9 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
                   <time dateTime={row.date}>{displayDate(row.date)}</time>
                   <strong className={inflow ? 'credit' : ''}>{inflow ? '+' : '−'}{money(row.amountPaise)}</strong>
                   <div className="row-buttons">
-                    <button aria-label={`Edit ${row.description || row.category}`}
+                    <button title="Edit transaction" aria-label={`Edit ${row.description || row.category}`}
                       onClick={() => open({ kind: 'transaction', row })}><Pencil size={16} /></button>
-                    <button aria-label={`Delete ${row.description || row.category}`}
+                    <button title="Delete transaction" aria-label={`Delete ${row.description || row.category}`}
                       onClick={() => open({ kind: 'delete', row })}><Trash2 size={16} /></button>
                   </div>
                 </li>
