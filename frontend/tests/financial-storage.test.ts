@@ -431,6 +431,20 @@ describe('CSV batch writes', () => {
     expect(reviewCsv(drafts, (await db.readSnapshot()).transactions, today)[0].status).toBe('ready')
   })
 
+  it('keeps a confirmed voice expense when the matching CSV row is left unselected (AC-07)', async () => {
+    const db = openStorage('personal')
+    await db.addAiTransactions([{ ...expense, description: 'Textbooks' }], 'ai_voice')
+    const before = await db.readSnapshot()
+    const drafts = await parseCsv(file(row, secondRow))
+    const preview = reviewCsv(drafts, before.transactions, today)
+    expect(preview.map(item => item.status)).toEqual(['overlap', 'ready'])
+    expect(await db.importCsv(preview, keys(preview.slice(1)))).toEqual({ saved: 1, skipped: 1 })
+    const after = await db.readSnapshot()
+    expect(after.transactions).toHaveLength(2)
+    expect(after.transactions).toContainEqual(before.transactions[0])
+    expect(reviewCsv(drafts, after.transactions, today).map(item => item.status)).toEqual(['overlap', 'repeat'])
+  })
+
   it('checks scoped references against the original file even after corrections', async () => {
     const db = openStorage('personal')
     const drafts = await parseCsv(file(row), 'Wallet')
