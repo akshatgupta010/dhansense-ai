@@ -271,7 +271,7 @@ export function createFinancialStorage(dataset: Dataset) {
 
   async function saveFindingReview(
     { findingKey, reviewUpdatedAt }: Pick<LeakFinding, 'findingKey' | 'reviewUpdatedAt'>,
-    decision: FindingReview['decision'],
+    decision: FindingReview['decision'] | null,
   ) {
     await db.transaction('rw', db.transactions, db.reviews, async () => {
       const [transactions, previous] = await Promise.all([
@@ -283,6 +283,10 @@ export function createFinancialStorage(dataset: Dataset) {
       const { findings } = calculateMoneyLeak(history, indiaBusinessDate(new Date()))
       const current = findings.find(item => item.findingKey === findingKey)
       if (!current) throw new StaleRecordError()
+      if (decision === null) {
+        await db.reviews.delete(findingKey)
+        return
+      }
       if (decision === 'avoidable' && current.kind !== 'monthly') {
         throw new RangeError('Only possible monthly charges can be marked avoidable.')
       }

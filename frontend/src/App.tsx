@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, Layers, Plus, ShieldCheck, UserRound } from 'lucide-react'
 import { indiaBusinessDate } from './domain/dates'
-import { createFinancialStorage } from './storage/db'
+import { createFinancialStorage, StaleRecordError } from './storage/db'
+import type { LeakFinding } from './domain/moneyLeak'
 import type { FinancialSnapshot, TransactionInput } from './storage/db'
 import { LedgerView } from './features/LedgerView'
 import { CsvImport } from './features/CsvImport'
@@ -79,6 +80,22 @@ function App() {
     await refreshAfterCommit(`Saved ${count} ${count === 1 ? 'transaction' : 'transactions'} from Sense AI`)
   }
 
+  async function saveReview(finding: LeakFinding, decision: LeakFinding['decision']) {
+    try {
+      await storage.saveFindingReview(finding, decision)
+    } catch (error) {
+      if (error instanceof StaleRecordError) await refreshAfterConflict()
+      throw error
+    }
+    // An inline review must not close an editor opened while the write was pending.
+    try {
+      await refreshSnapshot()
+      setNotice(decision ? 'Review saved' : 'Review removed')
+    } catch {
+      setFailure('Your review was saved, but the overview could not refresh. Reload to see it.')
+    }
+  }
+
   const ready = snapshot !== null && !failure
   return (
     <>
@@ -114,7 +131,7 @@ function App() {
           </div>
         ) : snapshot ? (
           <LedgerView key={datasetRevision} snapshot={snapshot} today={today} open={setEditor}
-            refreshSnapshot={refreshSnapshot} onSaveAiDrafts={saveAiDrafts} />
+            refreshSnapshot={refreshSnapshot} onSaveAiDrafts={saveAiDrafts} onSaveReview={saveReview} />
         ) : <p role="status">Reading local records…</p>}
         <footer>Records stay in this browser and aren’t synced. Clearing site data removes them.</footer>
       </main>

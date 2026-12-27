@@ -348,7 +348,11 @@ describe('MoneyLeak review writes', () => {
     await expect(db.saveFindingReview(duplicate, 'avoidable')).rejects.toThrow(RangeError)
     expect(await db.readSnapshot()).toEqual(before)
     await db.saveFindingReview(duplicate, 'dismissed')
-    expect(calculateMoneyLeak(await db.readSnapshot(), today).findings[0].decision).toBe('dismissed')
+    const [dismissed] = calculateMoneyLeak(await db.readSnapshot(), today).findings
+    expect(dismissed.decision).toBe('dismissed')
+    await expect(db.saveFindingReview(duplicate, null)).rejects.toBeInstanceOf(StaleRecordError)
+    await db.saveFindingReview(dismissed, null)
+    expect(await db.readSnapshot()).toEqual(before)
   })
 
   it('serializes competing decisions and rejects stale approvals after evidence changes', async () => {

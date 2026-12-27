@@ -10,6 +10,10 @@ import type { BillAction } from './ObligationEditor'
 import { ObligationsPanel } from './ObligationsPanel'
 import { SensePanel } from './SensePanel'
 import { SpendGuard } from './SpendGuard'
+import { MoneyRunway } from './MoneyRunway'
+import { MoneyLeak } from './MoneyLeak'
+import type { LeakFinding } from '../domain/moneyLeak'
+import './Insights.css'
 import type { TransactionInput } from '../storage/db'
 import { displayDate, displayTime, money, typeLabels } from './format'
 
@@ -18,10 +22,11 @@ interface Props {
   today: string
   open: (editor: Editor | BillAction | { kind: 'csv' }) => void
   refreshSnapshot: () => Promise<void>
+  onSaveReview: (finding: LeakFinding, decision: LeakFinding['decision']) => Promise<void>
   onSaveAiDrafts: (drafts: TransactionInput[], source: 'ai_text' | 'ai_voice') => Promise<void>
 }
 
-export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDrafts }: Props) {
+export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDrafts, onSaveReview }: Props) {
   const { profile, transactions } = snapshot
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('')
@@ -88,6 +93,10 @@ export function LedgerView({ snapshot, today, open, refreshSnapshot, onSaveAiDra
         onOpenProfile={() => open({ kind: 'profile' })} />
       <SpendGuard snapshot={snapshot} today={today} refreshSnapshot={refreshSnapshot}
         openProfile={() => open({ kind: 'profile' })} />
+      <div className="insights">
+        <MoneyRunway snapshot={snapshot} today={today} openProfile={() => open({ kind: 'profile' })} />
+        <MoneyLeak snapshot={snapshot} today={today} onSaveReview={onSaveReview} />
+      </div>
       <ObligationsPanel snapshot={snapshot} today={today} open={open} />
       <section className="panel history">
         <div className="section-heading">
