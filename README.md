@@ -4,7 +4,7 @@
 
 DhanSense-AI is a local-first, multilingual personal finance assistant being built for the **Sarvam Year-End Hackathon** under the *Save More Money* track. It is designed to help students and young adults understand the consequences of purchases, manage their money until their next income date, and identify potentially avoidable expenses.
 
-> **Development status:** Day 2 / Checkpoint 2 — Local ledger, obligations, SpendGuard, CSV import, and live **Sense AI** integration (`saaras:v4` + `sarvam-105b`) are implemented and tested locally. Backup/restore UI, MoneyRunway panel, MoneyLeak, demo switcher, and public deployment are next.
+> **Development status:** Day 4 (pre-deployment) — Dark-first UI, onboarding, isolated sample data, local ledger, bills, SpendGuard, MoneyRunway, MoneyLeak, CSV import, backup/restore, and **Sense AI** (`saaras:v4` + `sarvam-105b`, 11 response languages) are implemented locally. Live voice verification for the 9 newly added locales, public deployment, and final demo checks remain.
 
 ## The Problem
 
@@ -28,11 +28,11 @@ It also aims to make expense recording easier through voice and natural-language
 | Transaction Management | Implemented | Add, edit, delete, search, and filter confirmed transactions (`income`, `expense`, `refund`, `transfer_in`, `transfer_out`); exact integer paise & IST dates. |
 | Obligations & Settlement | Implemented | Track one-off bills; settle by linking an existing matching expense or recording a new one atomically; auto-reopen on incompatible edits/deletes. |
 | SpendGuard | Implemented | Simulate an unplanned purchase before spending; separate cash coverage from plan shortfall and daily flexibility without mutating the ledger. |
+| MoneyRunway | Implemented | Project cash until next income using shared planning logic; surface daily allowance, reserve headroom, cash shortage, and first negative closing date. |
+| MoneyLeak | Implemented | Flag possible duplicate (same-day) and monthly recurring (25–35 day) charges with evidence; persist review decisions and estimate savings only for confirmed avoidable monthly items. |
 | CSV Import | Implemented | Local canonical CSV preview/import via Papa Parse with validation, row editing, exact-repeat protection (`SHA-256`), optional scoped `source_ref`, and overlap review. |
-| Sense AI | Implemented | Consent-gated English/Hindi/Hinglish voice (`saaras:v4`) and text (`sarvam-105b`) gateway for transaction drafts, purchase checks, and local `en`/`hi` explanations. |
-| MoneyRunway | Planned | Full cash-flow projection panel and first negative-cash date until next income. |
-| MoneyLeak | Planned | Flag potentially duplicate or recurring payments for user review (`reviews` store/schema ready). |
-| Local Data Controls | Planned | Export/restore versioned JSON backups, clear local data, and UI toggle for the isolated `dhansense-demo` dataset. |
+| Sense AI | Implemented | Consent-gated voice (`saaras:v4`) and text (`sarvam-105b`) gateway across 11 response languages (`en`, `hi`, `mr`, `ta`, `bn`, `te`, `gu`, `kn`, `ml`, `pa`, `od`) with local explanations and Indic-digit support. |
+| Local Data Controls | Implemented | Versioned 10 MiB JSON export, validated restore preview, safe clear-dataset, dark-first onboarding, and isolated `dhansense-demo` sample mode with reset. |
 
 ## Architecture
 
@@ -50,7 +50,7 @@ flowchart TD
     V -->|Confirmed transactions only| UI
 ```
 
-Financial calculations are designed to run locally using deterministic business rules. Sarvam AI is intended for speech recognition, intent extraction and natural-language explanations, not for calculating balances or autonomously changing financial records. Personal financial data will remain in the browser by default, with only necessary, user-authorized context sent to external AI services.
+Financial calculations run locally using deterministic business rules. Sarvam AI is used solely for speech recognition, intent classification, and structured transaction draft extraction — never for calculating balances or autonomously changing records. Personal financial data stays in the browser by default, with only consented text or audio sent to Sarvam.
 
 ## Tech Stack
 
@@ -68,7 +68,7 @@ Financial calculations are designed to run locally using deterministic business 
 
 ## Sarvam AI Integration
 
-The planned voice workflow is:
+The Sense AI voice and text workflow is:
 
 ```text
 Voice input (mic recording or audio file, converted locally to 16 kHz mono PCM WAV)
@@ -88,8 +88,12 @@ For example, a user may say or type:
 Sense AI transcribes the clip with `saaras:v4`, extracts two dated INR expense drafts (**Petrol ₹200 Transport**, **Lunch ₹150 Food**) using `sarvam-105b`, and lets the user edit and confirm before saving.
 
 **Current validation status:**
-- `saaras:v4` REST transcription has been verified live (`200 OK` in `192 ms` on the local check clip, auto-detected `en-IN`, confidence `0.937`). Full multi-speaker Hindi/Hinglish recording accuracy across longer clips still needs broader testing.
-- `sarvam-105b` passed 9/9 live synthetic prompts (`99–389 ms`) covering Hinglish multi-expense extraction, Hindi expense extraction, purchase checks, runway/Hindi budget queries, missing-amount clarification, prompt injection, non-INR rejection, and out-of-scope rejection.
+- **Products integrated:** Only **Saaras (`saaras:v4`)** and **Sarvam 105B (`sarvam-105b`)** are integrated. Bulbul (TTS), Vision/Document AI, and Mayura/Translation API remain unimplemented P1 ideas — the 11-language UI uses local dictionaries plus `sarvam-105b` directly.
+- **`saaras:v4` (STT):** Verified live (`200 OK` in `192 ms` on the local check clip, auto-detected `en-IN`, confidence `0.937`). Live voice accuracy across the 9 newly added Indian languages (`mr`, `ta`, `bn`, `te`, `gu`, `kn`, `ml`, `pa`, `od`) has **not yet been verified** with recorded clips.
+- **`sarvam-105b` (LLM):**
+  - Core prompts (English/Hindi/Hinglish): **9/9 passed** (`99–389 ms`), covering multi-expense extraction, purchase checks, runway/Hindi budget queries, missing-amount clarification, prompt injection, non-INR rejection, and out-of-scope rejection.
+  - 9 new Indian languages (initial live text batch): **9/9 passed** two-item expense batch extraction (`195–493 ms`, native-script descriptions, exact INR paise & date) and **9/9 passed** `₹2,500` purchase evaluation (`118–190 ms`); **7/9 passed** ambiguous/missing-amount clarification (`ta` and `ml` returned `amountPaise: 0`, which strict Zod validation safely rejected as `502 AI_INVALID_RESPONSE` with no draft saved). Marathi Indic digits (`₹२००` / `₹१५०`) and Hindi/Tamil/Odia runway queries also passed.
+- **UI language check:** Native-script dictionaries and local explanation templates pass automated checks for all 11 locales (with `od` mapped to `or-IN`). Native-speaker copy review and final 360 px visual checks for the new locales remain pending.
 
 ### Gateway Endpoints
 
@@ -116,21 +120,25 @@ DhanSense-AI/
 │   └── package.json
 ├── frontend/
 │   ├── src/
-│   │   ├── domain/                # Money, IST dates, ledger, obligations, SpendGuard
-│   │   ├── storage/db.ts          # Dexie schema & atomic transactions
+│   │   ├── domain/                # Money, IST dates, ledger, obligations, planning, SpendGuard, MoneyRunway, MoneyLeak
+│   │   ├── storage/               # Dexie schema, atomic writes, JSON backup/restore & sample seed
 │   │   ├── ingestion/             # Local CSV parsing & deduplication review
-│   │   ├── sense/                 # WAV recorder/encoder, API client, en/hi explanations
-│   │   ├── features/              # Overview, editors, SpendGuard, CSV import, Sense AI
+│   │   ├── sense/                 # WAV recorder/encoder, API client, explanations, 11-locale dictionaries
+│   │   ├── features/              # Welcome, Overview, editors, SpendGuard, MoneyRunway, MoneyLeak, CSV, LocalData, Sense AI
 │   │   └── App.tsx
-│   ├── tests/                     # 82 Vitest domain, ingestion & storage tests
+│   ├── tests/                     # 135 Vitest domain, ingestion, storage & Sense AI tests
 │   └── package.json
 ├── data/
 │   └── sample-transactions.csv
 ├── docs/
 │   ├── prd.md
 │   ├── backend-design.md
+│   ├── design-system.md
 │   ├── day-01.md
-│   └── day-02.md
+│   ├── day-02.md
+│   ├── day-03.md
+│   ├── day-04.md
+│   └── sense-ai-language-expansion-plan.md
 └── README.md
 ```
 
@@ -209,25 +217,27 @@ npm --prefix frontend run build
 | Day | Focus | Status |
 | - | - | - |
 | Day 1 | PRD, architecture plan, repository, project initialization and API verification | Completed |
-| Day 2 | Financial profile, local storage, transactions, obligations, SpendGuard, CSV import, backup/restore | In progress (backup/restore & demo UI pending) |
-| Day 3 | MoneyRunway, MoneyLeak and financial rule tests | Planned |
-| Day 4 | Sarvam voice/text integration, AI workflows and initial deployment | Core integration implemented (deployment pending) |
+| Day 2 | Financial profile, local storage, transactions, obligations, SpendGuard, CSV import, backup/restore | Completed |
+| Day 3 | MoneyRunway, MoneyLeak, shared planning base and financial rule tests | Completed |
+| Day 4 | Dark-first UI, onboarding, sample mode, 11-language Sense AI, live verification and deployment | In progress (live voice checks for 9 new locales & deployment pending) |
 | Day 5 | End-to-end testing, security checks, final UI, documentation and demo | Planned |
 
 ### Progress Checklist
 
-- [x] Product requirements and backend design documented
+- [x] Product requirements, backend design, and dark-first design system documented
 - [x] GitHub repository, React frontend, and Express backend initialized
 - [x] Dexie schema (`dhansense-personal` / `dhansense-demo`) and shared INR/IST rules
 - [x] Financial profile, transaction CRUD, recorded balance, and opening-balance preview
 - [x] Obligations CRUD and atomic expense settlement/reopening
-- [x] SpendGuard pre-purchase simulation
+- [x] Shared planning base, SpendGuard, MoneyRunway, and MoneyLeak with review persistence
 - [x] Canonical CSV import, validation, editing, and duplicate/overlap review
-- [x] Sense AI gateway & UI with live `saaras:v4` STT and `sarvam-105b` extraction
-- [x] Automated backend (8 tests) and frontend (82 tests) suites passing
-- [ ] Local JSON backup/export, restore, clear-data, and demo switcher UI
-- [ ] MoneyRunway projection panel and MoneyLeak review UI
-- [ ] Public deployment (Vercel + Render), CSP headers, and final demo video
+- [x] Versioned JSON backup/export, validated restore preview, clear-data, and isolated sample mode
+- [x] Dark-first UI with welcome/onboarding, section navigation, and accessible dialogs
+- [x] Sense AI gateway & UI (`saaras:v4` + `sarvam-105b`) with 11 response languages and Indic-digit support
+- [x] Automated backend (9 tests) and frontend (135 tests) suites, ESLint, and production build passing
+- [ ] Live `saaras:v4` voice tests and native-speaker copy review for the 9 newly added locales
+- [ ] Tune Tamil/Malayalam vague-amount clarification (`amountPaise: 0` currently rejected safely as `502`)
+- [ ] Public deployment (Vercel + Render), CSP headers, real-user usability check, and final demo video
 
 ## Privacy and Financial Safety
 
@@ -236,8 +246,10 @@ DhanSense-AI is intended to be a budgeting and decision-support tool, not a bank
 ## Documentation
 
 - [Product Requirements Document](docs/prd.md)
-
 - [Backend Design](docs/backend-design.md)
+- [Design System & UX Plan](docs/design-system.md)
+- [Sense AI Language Expansion Plan](docs/sense-ai-language-expansion-plan.md)
+- [Daily Plans (Days 1–4)](docs/day-04.md)
 
 ## Author
 
