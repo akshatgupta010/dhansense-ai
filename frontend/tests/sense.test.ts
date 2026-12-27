@@ -62,6 +62,15 @@ describe('Sense AI audio and explanations', () => {
     expect(en.facts.some((fact) => fact.value === '₹7,000')).toBe(true)
   })
 
+  it('uses the same pre-purchase funds as SpendGuard and preserves localized missing fields', () => {
+    const funds = explainFinancesLocally(snapshot, today, 'available_funds', 'allocation_breakdown', 'en')
+    expect(funds.facts).toContainEqual({ label: 'Unallocated funds', value: '₹2,500' })
+    const incomplete = { ...snapshot, profile: { ...snapshot.profile!, reservePaise: undefined } }
+    const result = explainFinancesLocally(incomplete, today, 'available_funds', undefined, 'hi')
+    expect(result.summary).toContain('बचत रिज़र्व')
+    expect(result.facts).toEqual([{ label: 'दर्ज बैलेंस', value: '₹10,000' }])
+  })
+
   it('never hides a shortage when focus is daily_allowance and describes exact zero coverage', () => {
     const shortSnapshot: PlanningSnapshot = {
       ...snapshot,

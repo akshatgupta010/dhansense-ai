@@ -1,5 +1,4 @@
-import { calculateLedger } from '../domain/ledger'
-import { calculateObligations } from '../domain/obligations'
+import { calculatePlanningBase, rangeMessage } from '../domain/planning'
 import type { PlanningSnapshot } from '../domain/records'
 import type { PurchaseResult } from '../domain/spendGuard'
 import { displayDate, money } from '../features/format'
@@ -81,46 +80,38 @@ export function explainFinancesLocally(
   language: SenseLanguage,
 ): LocalExplanation {
   const hi = language === 'hi'
-  const { profile, transactions } = snapshot
-  const { balancePaise } = calculateLedger(profile, transactions, today)
-  const { horizon, error } = calculateObligations(snapshot, today)
-  if (error) {
-    return { title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable', summary: error, facts: [] }
+  const base = calculatePlanningBase(snapshot, today)
+  if (base.status === 'unavailable') {
+    const summary = base.message === rangeMessage
+      ? (hi ? 'राशि सुरक्षित सीमा से अधिक है।' : 'Amounts are too large to calculate safely.')
+      : base.message
+    return { title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable', summary, facts: [] }
   }
-
-  const missing: string[] = []
-  if (balancePaise === null) missing.push(hi ? 'ओपनिंग बैलेंस' : 'opening balance and date')
-  if (!horizon) missing.push(hi ? 'आगामी आय की तिथि' : 'a future income date')
-  if (profile?.reservePaise === undefined) missing.push(hi ? 'बचत रिज़र्व' : 'savings reserve')
-  if (profile?.dailyEssentialPaise === undefined) missing.push(hi ? 'दैनिक ज़रूरी खर्च' : 'daily essentials')
-
-  if (balancePaise === null || !horizon || profile?.reservePaise === undefined || profile?.dailyEssentialPaise === undefined) {
+  if (base.status === 'incomplete') {
+    const hindiLabels = {
+      'opening balance and date': 'ओपनिंग बैलेंस',
+      'a future income date': 'आगामी आय की तिथि',
+      'savings reserve': 'बचत रिज़र्व',
+      'daily essentials': 'दैनिक ज़रूरी खर्च',
+    }
+    const missing = hi ? base.missing.map(key => hindiLabels[key]) : base.missing
     return {
       title: hi ? 'जानकारी अधूरी है' : 'More profile details needed',
       summary: hi
         ? `यह जवाब देने के लिए प्रोफ़ाइल में ये जोड़ें: ${missing.join(', ')}।`
         : `Update your financial profile with: ${missing.join(', ')}.`,
-      facts: balancePaise !== null ? [{ label: hi ? 'दर्ज बैलेंस' : 'Recorded balance', value: money(balancePaise) }] : [],
+      facts: base.balancePaise !== null ? [{ label: hi ? 'दर्ज बैलेंस' : 'Recorded balance', value: money(base.balancePaise) }] : [],
     }
   }
 
-  const days = (Date.parse(horizon.nextIncome) - Date.parse(today)) / 86_400_000
-  const essentialsPaise = profile.dailyEssentialPaise * days
-  const unallocatedPaise = balancePaise - horizon.totalPaise - profile.reservePaise - essentialsPaise
-  if (![essentialsPaise, unallocatedPaise].every(Number.isSafeInteger)) {
-    return {
-      title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable',
-      summary: hi ? 'राशि सुरक्षित सीमा से अधिक है।' : 'Amounts are too large to calculate safely.',
-      facts: [],
-    }
-  }
+  const { balancePaise, horizon, days, essentialsPaise, unallocatedPaise, reservePaise } = base
   const planShortfallPaise = Math.max(0, -unallocatedPaise)
   const dailyAllowancePaise = Math.floor(Math.max(0, unallocatedPaise) / days)
 
   const facts: { label: string; value: string }[] = [
     { label: hi ? 'दर्ज बैलेंस' : 'Recorded balance', value: money(balancePaise) },
     { label: hi ? 'अदत्त बिल' : 'Unpaid bills', value: money(horizon.totalPaise) },
-    { label: hi ? 'बचत रिज़र्व' : 'Savings reserve', value: money(profile.reservePaise) },
+    { label: hi ? 'बचत रिज़र्व' : 'Savings reserve', value: money(reservePaise) },
     { label: hi ? `ज़रूरी खर्च (${days} दिन)` : `Essentials (${days} days)`, value: money(essentialsPaise) },
     { label: hi ? 'अनअलॉकेटेड फ़ंड' : 'Unallocated funds', value: money(unallocatedPaise) },
     { label: hi ? 'दैनिक छूट सीमा' : 'Daily discretionary allowance', value: `${money(dailyAllowancePaise)}/day` },
@@ -133,10 +124,11 @@ export function explainFinancesLocally(
       : `Plan shortfall of ${money(planShortfallPaise)} against bills, essentials, and reserve.`
   }
 
-  if (topic === 'runway' && profile.dailyDiscretionaryPaise !== undefined) {
-    const discretionaryTotal = (profile.dailyEssentialPaise + profile.dailyDiscretionaryPaise) * days
+  const discretionaryPaise = snapshot.profile?.dailyDiscretionaryPaise
+  if (topic === 'runway' && discretionaryPaise !== undefined) {
+    const discretionaryTotal = (base.dailyEssentialPaise + discretionaryPaise) * days
     const projectedCashPaise = balancePaise - horizon.totalPaise - discretionaryTotal
-    const cashAfterReservePaise = projectedCashPaise - profile.reservePaise
+    const cashAfterReservePaise = projectedCashPaise - reservePaise
     if (![discretionaryTotal, projectedCashPaise, cashAfterReservePaise].every(Number.isSafeInteger)) {
       return {
         title: hi ? 'गणना उपलब्ध नहीं' : 'Calculation unavailable',

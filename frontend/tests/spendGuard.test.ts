@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { FinancialProfile, Obligation, PlanningSnapshot, Transaction } from '../src/domain/records'
 import { checkPurchase } from '../src/domain/spendGuard'
+import { calculatePlanningBase } from '../src/domain/planning'
 
 const today = '2026-12-26'
 const timestamp = '2026-12-26T10:00:00Z'
@@ -20,6 +21,30 @@ const rent: Obligation = {
   createdAt: timestamp, updatedAt: timestamp,
 }
 const snapshot: PlanningSnapshot = { profile, transactions: [], obligations: [rent] }
+
+describe('shared planning inputs', () => {
+  it('keeps the dated bill schedule and excludes expected income and historical spending from cash', () => {
+    const history: Transaction = {
+      id: crypto.randomUUID(), date: '2026-12-19', type: 'expense', amountPaise: 50_000,
+      description: 'Books', source: 'manual', createdAt: timestamp, updatedAt: timestamp,
+    }
+    const overdue = { ...rent, id: crypto.randomUUID(), dueDate: '2026-12-24', amountPaise: 10_000 }
+    const data = { profile, transactions: [history], obligations: [rent, overdue] }
+    const before = structuredClone(data)
+    expect(calculatePlanningBase(data, today)).toMatchObject({
+      status: 'ready', balancePaise: 1_000_000, days: 10, essentialsPaise: 150_000,
+      unallocatedPaise: 240_000,
+      horizon: {
+        totalPaise: 410_000,
+        scheduled: [
+          { id: overdue.id, date: today, amountPaise: 10_000 },
+          { id: rent.id, date: rent.dueDate, amountPaise: 400_000 },
+        ],
+      },
+    })
+    expect(data).toEqual(before)
+  })
+})
 
 describe('SpendGuard', () => {
   it('distinguishes a plan shortfall from insufficient cash without writing (AC-12)', () => {
