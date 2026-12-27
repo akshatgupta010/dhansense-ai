@@ -339,6 +339,41 @@ describe('MoneyLeak review writes', () => {
     expect(dismissed.transactions).toEqual(before.transactions)
   })
 
+  it('keeps the saved decision if a review update runs out of storage (AC-24)', async () => {
+    const db = await seed('personal')
+    const [monthly] = calculateMoneyLeak(await db.readSnapshot(), today).findings
+    await db.saveFindingReview(monthly, 'avoidable')
+    const before = await db.readSnapshot()
+    const [reviewed] = calculateMoneyLeak(before, today).findings
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    try {
+      await expect(db.saveFindingReview(reviewed, 'dismissed')).rejects.toMatchObject({ name: 'QuotaExceededError' })
+    } finally {
+      put.mockRestore()
+    }
+    expect(await db.readSnapshot()).toEqual(before)
+    await db.saveFindingReview(reviewed, 'dismissed')
+    expect(calculateMoneyLeak(await db.readSnapshot(), today).savings?.monthlyPaise).toBe(0)
+  })
+
+  it('does not revive savings on restore when the underlying payments have changed (AC-20/23)', async () => {
+    const db = await seed('personal')
+    const [monthly] = calculateMoneyLeak(await db.readSnapshot(), today).findings
+    await db.saveFindingReview(monthly, 'avoidable')
+    await db.editTransaction(monthly.transactions[1], { ...charge, date: '2025-12-22' })
+    const backup = await db.exportBackup()
+    await (await db.previewClear()).confirm()
+    await (await db.previewRestore(backup)).confirm()
+
+    const restored = await db.readSnapshot()
+    expect(restored.reviews[0].findingKey).toBe(monthly.findingKey)
+    const result = calculateMoneyLeak(restored, today)
+    expect(result.findings).toMatchObject([{ kind: 'monthly', intervals: [31], decision: null }])
+    expect(result.savings).toEqual({ monthlyPaise: 0, annualPaise: 0 })
+  })
+
   it('rejects avoidable duplicate payments while allowing dismissal', async () => {
     const db = openStorage('personal')
     await db.addTransaction(charge)
