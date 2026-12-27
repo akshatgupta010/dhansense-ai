@@ -14,6 +14,10 @@ const key = z.string().refine((value) => value.trim().length > 0, 'Key must not 
 
 export const profileId = 'profile'
 
+export function normalizeMatchText(text?: string) {
+  return text?.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
 function throughBusinessDate(today: string) {
   const validatedToday = calendarDate.parse(today)
   return calendarDate.refine((value) => value <= validatedToday, 'Date cannot be in the future')

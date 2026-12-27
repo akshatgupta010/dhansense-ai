@@ -1,5 +1,5 @@
 import { parseRupees } from '../domain/money'
-import { transactionFieldsSchema } from '../domain/records'
+import { normalizeMatchText, transactionFieldsSchema } from '../domain/records'
 import type { Transaction } from '../domain/records'
 import type { CsvDraft } from './csv'
 
@@ -22,13 +22,9 @@ export function transactionMatchKey(row: Pick<Fields, 'date' | 'type' | 'amountP
   return [row.date, row.type, row.amountPaise].join(':')
 }
 
-function normalized(text?: string) {
-  return text?.trim().toLowerCase().replace(/\s+/g, ' ')
-}
-
 function describeMatch(row: Fields, other: Fields, source: string) {
-  const merchant = row.merchant && normalized(row.merchant) === normalized(other.merchant)
-  const description = row.description && normalized(row.description) === normalized(other.description)
+  const merchant = row.merchant && normalizeMatchText(row.merchant) === normalizeMatchText(other.merchant)
+  const description = row.description && normalizeMatchText(row.description) === normalizeMatchText(other.description)
   const extra = merchant ? ' and merchant' : description ? ' and description' : ''
   return `Same date, type, amount${extra} as ${source}: ${other.description || other.category}.`
 }

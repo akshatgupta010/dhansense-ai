@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createFinancialStorage, StaleRecordError } from '../src/storage/db'
 import { exportSnapshot } from '../src/storage/backup'
 import { calculateLedger } from '../src/domain/ledger'
+import { calculateMoneyLeak } from '../src/domain/moneyLeak'
 import { calculateObligations } from '../src/domain/obligations'
 import { csvHeader, parseCsv } from '../src/ingestion/csv'
 import { reviewCsv } from '../src/ingestion/review'
@@ -297,6 +298,79 @@ describe('obligations and settlement', () => {
     const before = await db.readSnapshot()
     await expect(db.settleObligation(before.obligations[0], payment)).rejects.toThrow(RangeError)
     expect(await db.readSnapshot()).toEqual(before)
+  })
+})
+
+describe('MoneyLeak review writes', () => {
+  const today = '2025-12-26'
+  const charge = { ...expense, merchant: 'Stream Plus', amountPaise: 49_900 }
+  async function seed(dataset: Dataset) {
+    const db = openStorage(dataset)
+    await db.saveProfile(opening, null)
+    await db.addTransaction({ ...charge, date: '2025-11-21' })
+    await db.addTransaction(charge)
+    return db
+  }
+
+  it('persists only the review even with pre-opening evidence, including after backup and restore', async () => {
+    const db = await seed('personal')
+    const before = await db.readSnapshot()
+    const [monthly] = calculateMoneyLeak(before, today).findings
+    await db.saveFindingReview(monthly, 'avoidable')
+    const saved = await db.readSnapshot()
+    expect(saved).toEqual({ ...before, reviews: [{
+      findingKey: monthly.findingKey, decision: 'avoidable', updatedAt: expect.any(String),
+    }] })
+    db.close()
+    const reopened = openStorage('personal')
+    const backup = await reopened.exportBackup()
+    const demo = await seed('demo')
+    await expect(demo.saveFindingReview(monthly, 'avoidable')).rejects.toBeInstanceOf(StaleRecordError)
+    await (await demo.previewClear()).confirm()
+    expect(await reopened.readSnapshot()).toEqual(saved)
+    await (await reopened.previewClear()).confirm()
+    expect((await reopened.readSnapshot()).reviews).toEqual([])
+    await (await reopened.previewRestore(backup)).confirm()
+    const restored = calculateMoneyLeak(await reopened.readSnapshot(), today)
+    expect(restored.savings).toEqual({ monthlyPaise: 49_900, annualPaise: 598_800 })
+    await reopened.saveFindingReview(restored.findings[0], 'dismissed')
+    const dismissed = await reopened.readSnapshot()
+    expect(calculateMoneyLeak(dismissed, today).savings?.monthlyPaise).toBe(0)
+    expect(dismissed.transactions).toEqual(before.transactions)
+  })
+
+  it('rejects avoidable duplicate payments while allowing dismissal', async () => {
+    const db = openStorage('personal')
+    await db.addTransaction(charge)
+    await db.addTransaction(charge)
+    const before = await db.readSnapshot()
+    const [duplicate] = calculateMoneyLeak(before, today).findings
+    await expect(db.saveFindingReview(duplicate, 'avoidable')).rejects.toThrow(RangeError)
+    expect(await db.readSnapshot()).toEqual(before)
+    await db.saveFindingReview(duplicate, 'dismissed')
+    expect(calculateMoneyLeak(await db.readSnapshot(), today).findings[0].decision).toBe('dismissed')
+  })
+
+  it('serializes competing decisions and rejects stale approvals after evidence changes', async () => {
+    const db = await seed('personal')
+    const other = openStorage('personal')
+    const [monthly] = calculateMoneyLeak(await db.readSnapshot(), today).findings
+    const attempts = await Promise.allSettled([
+      db.saveFindingReview(monthly, 'avoidable'), other.saveFindingReview(monthly, 'dismissed'),
+    ])
+    expect(attempts.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(attempts).toContainEqual({ status: 'rejected', reason: expect.any(StaleRecordError) })
+    const saved = await db.readSnapshot()
+    const [reviewed] = calculateMoneyLeak(saved, today).findings
+    await other.editTransaction(reviewed.transactions[1], { ...charge, description: 'Revised' })
+    await expect(db.saveFindingReview(reviewed, 'avoidable')).rejects.toBeInstanceOf(StaleRecordError)
+    const changed = await db.readSnapshot()
+    expect(changed.reviews).toEqual(saved.reviews)
+    const [updated] = calculateMoneyLeak(changed, today).findings
+    expect(updated.decision).toBeNull()
+    await other.deleteTransaction(updated.transactions[0])
+    await expect(db.saveFindingReview(updated, 'dismissed')).rejects.toBeInstanceOf(StaleRecordError)
+    expect((await db.readSnapshot()).reviews).toEqual(saved.reviews)
   })
 })
 

@@ -2,8 +2,10 @@ import Dexie, { liveQuery } from 'dexie'
 import type { EntityTable } from 'dexie'
 import { indiaBusinessDate } from '../domain/dates'
 import { calculateLedger, openingChanged } from '../domain/ledger'
+import { calculateMoneyLeak } from '../domain/moneyLeak'
+import type { LeakFinding } from '../domain/moneyLeak'
 import { matchesPayment } from '../domain/obligations'
-import { financialProfileSchema, obligationSchema, profileId, transactionSchema } from '../domain/records'
+import { financialProfileSchema, findingReviewSchema, obligationSchema, profileId, transactionSchema } from '../domain/records'
 import type { FinancialProfile, FindingReview, Obligation, Transaction } from '../domain/records'
 import { reviewCsv, selectable } from '../ingestion/review'
 import type { ReviewedRow } from '../ingestion/review'
@@ -267,6 +269,29 @@ export function createFinancialStorage(dataset: Dataset) {
     })
   }
 
+  async function saveFindingReview(
+    { findingKey, reviewUpdatedAt }: Pick<LeakFinding, 'findingKey' | 'reviewUpdatedAt'>,
+    decision: FindingReview['decision'],
+  ) {
+    await db.transaction('rw', db.transactions, db.reviews, async () => {
+      const [transactions, previous] = await Promise.all([
+        db.transactions.toArray(),
+        db.reviews.get(findingKey),
+      ])
+      if ((previous?.updatedAt ?? null) !== reviewUpdatedAt) throw new StaleRecordError()
+      const history = { transactions, reviews: previous ? [previous] : [] }
+      const { findings } = calculateMoneyLeak(history, indiaBusinessDate(new Date()))
+      const current = findings.find(item => item.findingKey === findingKey)
+      if (!current) throw new StaleRecordError()
+      if (decision === 'avoidable' && current.kind !== 'monthly') {
+        throw new RangeError('Only possible monthly charges can be marked avoidable.')
+      }
+      await db.reviews.put(findingReviewSchema.parse({
+        findingKey, decision, updatedAt: revision(previous?.updatedAt),
+      }))
+    })
+  }
+
   const stores = [db.profile, db.transactions, db.obligations, db.reviews]
 
   async function readStores(): Promise<FinancialSnapshot> {
@@ -320,6 +345,7 @@ export function createFinancialStorage(dataset: Dataset) {
     addAiTransactions,
     readSnapshot,
     snapshots: liveQuery(readSnapshot),
+    saveFindingReview,
     saveProfile,
     saveObligation,
     deleteObligation,
