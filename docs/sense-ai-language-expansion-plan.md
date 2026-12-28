@@ -1,6 +1,54 @@
 # Sense AI — Nine-language implementation plan
 
-**Status:** Plan only. Expand Sense AI from English and Hindi to **11 response options**, including **10 Indian languages**. Scope is the Sense AI panel and its voice, text, review, and financial-answer flows—not translation of the entire dashboard. Preserve the [PRD](./prd.md) trust boundary and the [backend design](./backend-design.md) for consent, local calculations, and explicit confirmation.
+**Status:** All 11 response options implemented locally. Voice accuracy is not verified for all nine additions. Scope is the Sense AI panel and its voice, text, review, and financial-answer flows—not translation of the entire dashboard. Preserve the [PRD](./prd.md) trust boundary and the [backend design](./backend-design.md) for consent, local calculations, and explicit confirmation.
+
+## Reverification — 28 December 2026
+
+**Automated:** 136/136 frontend, 12/12 backend, lint and production build passed. Vite still warns about the main chunk size. **F-01** passed for all 11: ₹500.01 purchase shortfall, exact ₹0 remaining, ₹2,500 available, −₹500 projected cash, 4 January shortage, reserve warnings, missing inputs and error fallback.
+
+**Live text (T-01/02/03):** All nine additions returned the two sample expenses (₹200 petrol and ₹150 lunch, dated 28 December), a ₹2,500 purchase check and an amount clarification without drafts. Marathi, Gujarati, Punjabi and Odia also requested description/category on T-03.
+
+**UI-02 (mocked gateway, isolated Edge at 360 px):** 11/11 passed consent gating, edited batch and merchant preservation across response changes, one selected save, purchase warning, audio upload, provider failure, manual speech selection, transcript correction with fresh consent, discard and layout checks. No extra ledger writes.
+
+**Live voice:** One synthetic lunch sentence per language, spoken number words, target one ₹50 lunch expense today. V-02 used regenerated eSpeak NG (140 wpm); V-03 used Bulbul v3 (shubh, 16 kHz) **only to generate test recordings**, not in the app. Each pair used the same audio with and without an explicit spoken language. V-03 auto ran through Express; V-03 explicit ran through the 360 px browser, Express, Saaras v4 and 105B, with no ledger writes.
+
+| Language | V-02 auto before guard | V-02 explicit | V-03 auto / explicit |
+| --- | --- | --- | --- |
+| Marathi | Fail: two drafts | Partial: transport, not lunch | Pass / Pass |
+| Tamil | Fail: unsupported | Fail: unsupported | Pass / Pass |
+| Bengali | Pass (romanized) | Pass | Pass / Pass |
+| Telugu | Pass | Pass | Pass / Pass |
+| Gujarati | Partial: wrong script/language | Partial: distorted meal | Pass / Pass |
+| Kannada | Fail: ₹100 | Partial: distorted meal | Pass / Pass |
+| Malayalam | Fail: ₹100 | Fail: unsupported | Pass / Pass |
+| Punjabi | Fail: unsupported | Partial: entertainment | Pass / Pass |
+| Odia | Fail: unsupported | Partial: distorted meal | Pass / Pass |
+
+On live replay, the Marathi “60-50 रुपये” transcript now requests an amount instead of producing drafts. This is a safety fix, not a correct transcription. Spoken language defaults to auto and is independent of the response picker. **Edit transcript as text** copies the transcript for correction without sending it. Reanalysis requires consent.
+
+V-03 passed on the same nine clear recordings in both modes, so the improvement cannot be attributed to the selector alone. Human speech, fluent copy review and the larger paid evaluation remain unverified. Do not extrapolate the synthetic scores to real speakers.
+
+## Earlier verification record — 28 December 2026
+
+Based on revision `dfbda5f` plus a gateway clarification fix: a zero amount placeholder withholds the whole batch and asks for an amount instead of offering partial drafts. No automatic writes.
+
+- **UI-01 (all 11 passed):** In a fresh Edge session at 360 px, used intercepted responses to check the selector, consent, sample prompts, edited two-row batches, language changes preserving merchant and edits without extra calls, single-row save, purchase warning, voice upload, transcript preservation and discard. Localized screens stayed within the viewport. These checks do not establish translation quality.
+- **T-01 / T-02:** The [previous live text run](../README.md) reported 9/9 correct two-item batches and 9/9 purchase queries. **T-03:** In the new live run all nine missing-amount prompts requested an amount, although Marathi also requested a topic and Gujarati and Punjabi also requested a description/category.
+- **V-01:** One locally synthesized eSpeak NG clip per addition, sent through Express to live Saaras and 105B with auto-detection. Target: one ₹50 lunch expense dated 28 December. The result below is specific to those synthetic clips, not an estimate of human speech accuracy.
+
+| Language | T-03 amount requested | V-01 speech and draft | UI-01 review |
+| --- | --- | --- | --- |
+| Marathi | Yes | Fail: extra draft | Pass |
+| Tamil | Yes | Fail: unsupported | Pass |
+| Bengali | Yes | Pass | Pass |
+| Telugu | Yes | Pass | Pass |
+| Gujarati | Yes | Partial: correct amount/date, wrong transcript language | Pass |
+| Kannada | Yes | Fail: unsupported | Pass |
+| Malayalam | Yes | Fail: unsupported | Pass |
+| Punjabi | Yes | Fail: unsupported | Pass |
+| Odia | Yes | Fail: wrong amount | Pass |
+
+Do not claim nine verified voice languages. Retest with native speakers before scaling the voice batch. Fluent-speaker copy review, the 180-request evaluation and public deployment are not complete.
 
 ## 1. Language scope and rollout
 

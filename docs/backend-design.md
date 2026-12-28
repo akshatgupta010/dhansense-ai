@@ -558,10 +558,13 @@ even if no Sarvam key is configured or AI is disabled. All AI routes use
 | - | - | - |
 | `GET /health` | None | Existing response: `{ "status": "ok", "service": "DhanSense-AI" }`. No provider call. |
 | `POST /api/v1/sense/text` | JSON: `text`, `language`, `consent: true` | Validated intent result. |
-| `POST /api/v1/sense/voice` | Multipart: one `audio` file, `language`, `consent` field equal to the string `true` | Same intent result, plus `transcript` for review on success. |
+| `POST /api/v1/sense/voice` | Multipart: one `audio` file, `language`, optional `spokenLanguage`, `consent` field equal to the string `true` | Same intent result, plus `transcript` for review on success. |
 
-`language` is `en` or `hi` for the response UI. It does not assert the
-language spoken in the audio. Hinglish input goes through the same contract;
+`language` selects the response UI only. Both language fields accept
+`en`, `hi`, `mr`, `ta`, `bn`, `te`, `gu`, `kn`, `ml`, `pa`, or `od`.
+Omit `spokenLanguage` for automatic detection (including mixed speech);
+an explicit selection sets Saaras `language_code` to the code plus `-IN`.
+Hinglish input goes through the same contract;
 claim compatibility only after testing. Neither the client nor the
 transcript can override the model ID, provider URL or system instructions.
 

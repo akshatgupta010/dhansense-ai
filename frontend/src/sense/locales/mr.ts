@@ -1,4 +1,7 @@
 export default {
+  spokenLanguage: 'बोलण्याची भाषा',
+  autoDetect: 'आपोआप ओळखा',
+  editTranscript: 'मजकूर दुरुस्त करा',
   name: 'मराठी',
   language: 'उत्तराची भाषा',
   guide: 'खर्च नोंदवा, खरेदी परवडेल का ते तपासा किंवा पैसे किती दिवस पुरतील ते विचारा.',

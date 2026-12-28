@@ -100,7 +100,10 @@ function pickRecorderMimeType(): string | undefined {
   return candidates.find((type) => MediaRecorder.isTypeSupported(type))
 }
 
-export async function startMicrophoneRecording(onAutoStop: (blob: Blob) => void): Promise<RecordingSession> {
+export async function startMicrophoneRecording(
+  onAutoStop: (blob: Blob) => void,
+  onError: () => void,
+): Promise<RecordingSession> {
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
     throw new Error('Microphone recording is not supported in this browser. Type your message or upload an audio clip.')
   }
@@ -112,17 +115,22 @@ export async function startMicrophoneRecording(onAutoStop: (blob: Blob) => void)
     throw new Error('Microphone access was denied. Allow mic permission, upload a clip, or type instead.')
   }
 
-  const mimeType = pickRecorderMimeType()
-  const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+  const releaseTracks = () => {
+    for (const track of stream.getTracks()) track.stop()
+  }
+  let recorder: MediaRecorder
+  try {
+    const mimeType = pickRecorderMimeType()
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+  } catch (error) {
+    releaseTracks()
+    throw error
+  }
   const chunks: BlobPart[] = []
   let cancelled = false
   let stopped = false
   let finishStop: ((blob: Blob) => void) | null = null
   let failStop: ((error: Error) => void) | null = null
-
-  const releaseTracks = () => {
-    for (const track of stream.getTracks()) track.stop()
-  }
 
   const timer = window.setTimeout(() => {
     if (!stopped && recorder.state !== 'inactive') {
@@ -137,7 +145,10 @@ export async function startMicrophoneRecording(onAutoStop: (blob: Blob) => void)
   recorder.addEventListener('error', () => {
     window.clearTimeout(timer)
     releaseTracks()
-    failStop?.(new Error('Recording failed. Try again or type instead.'))
+    if (cancelled) return
+    cancelled = true
+    if (failStop) failStop(new Error('Recording failed. Try again or type instead.'))
+    else onError()
   })
 
   recorder.addEventListener('stop', () => {
@@ -150,7 +161,13 @@ export async function startMicrophoneRecording(onAutoStop: (blob: Blob) => void)
     else onAutoStop(rawBlob)
   })
 
-  recorder.start()
+  try {
+    recorder.start()
+  } catch (error) {
+    window.clearTimeout(timer)
+    releaseTracks()
+    throw error
+  }
 
   return {
     stop() {
@@ -160,7 +177,7 @@ export async function startMicrophoneRecording(onAutoStop: (blob: Blob) => void)
       return new Promise<Blob>((resolve, reject) => {
         finishStop = resolve
         failStop = reject
-        recorder.stop()
+        if (recorder.state !== 'inactive') recorder.stop()
       })
     },
     cancel() {

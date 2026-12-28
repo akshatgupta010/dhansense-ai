@@ -1,4 +1,7 @@
 export default {
+  spokenLanguage: 'बोली गई भाषा',
+  autoDetect: 'अपने आप पहचानें',
+  editTranscript: 'प्रतिलिपि को टेक्स्ट में संपादित करें',
   name: 'हिन्दी',
   language: 'उत्तर की भाषा',
   guide: 'खर्च लिखें, खरीद जाँचें या पूछें कि पैसे कब तक चलेंगे।',

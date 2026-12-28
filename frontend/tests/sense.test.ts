@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
 import Dexie from 'dexie'
-import { afterEach, describe, expect, it } from 'vitest'
-import { encodePcmWav16kMono } from '../src/sense/audio'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { submitSenseVoice } from '../src/sense/client'
+import { encodePcmWav16kMono, startMicrophoneRecording } from '../src/sense/audio'
 import { explainFinancesLocally, explainPurchaseResult } from '../src/sense/explanations'
 import { checkPurchase } from '../src/domain/spendGuard'
 import { calculateLedger } from '../src/domain/ledger'
@@ -39,6 +40,25 @@ afterEach(async () => {
 })
 
 describe('Sense response languages', () => {
+  it('omits a speech hint by default and never derives it from the response selection', async () => {
+    const requests: FormData[] = []
+    vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
+      requests.push(options.body as FormData)
+      return Response.json({ data: { status: 'unsupported', transcript: 'original' }, requestId: 'test' })
+    })
+    try {
+      const wav = encodePcmWav16kMono(new Float32Array(1600))
+      await submitSenseVoice(wav, 'gu')
+      await submitSenseVoice(wav, 'en', 'od')
+      expect(requests[0].has('spokenLanguage')).toBe(false)
+      expect(requests[1].get('language')).toBe('en')
+      expect(requests[1].get('spokenLanguage')).toBe('od')
+      expect(requests[1].get('consent')).toBe('true')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('matches both gateway contracts, rejects unknown languages and accepts local digits', async () => {
     const { textRequestSchema, voiceFieldsSchema } = await import('../../backend/src/sense/schemas.js')
     expect(languages).toEqual(['en', 'hi', 'mr', 'ta', 'bn', 'te', 'gu', 'kn', 'ml', 'pa', 'od'])
@@ -58,6 +78,10 @@ describe('Sense response languages', () => {
     const purchase = explainPurchaseResult(checkPurchase(snapshot, today, 300_001), 300_001, language)
     expect(purchase.title).toContain('₹500.01')
     expect(purchase.facts).toContainEqual({ label: t.cashAfter, value: '₹6,999.99' })
+    const exact = explainPurchaseResult(checkPurchase(snapshot, today, 250_000), 250_000, language)
+    expect(exact.summary).toBe(t.exact)
+    expect(exact.facts).toContainEqual({ label: t.remaining, value: '₹0' })
+    expect(t[gatewayError('UNKNOWN')]).toBe(t.retry)
     const data = { ...snapshot, profile: { ...snapshot.profile!, dailyDiscretionaryPaise: 50_000 } }
     const forecast = explainFinancesLocally(data, today, 'runway', 'daily_allowance', language)
     expect(forecast.facts).toContainEqual({ label: t.projected, value: '−₹500' })
@@ -76,6 +100,36 @@ describe('Sense response languages', () => {
 })
 
 describe('Sense AI audio and explanations', () => {
+  it('releases the microphone on startup failure and never sends partial audio after a recorder error', async () => {
+    const stop = vi.fn()
+    const onAudio = vi.fn()
+    const onError = vi.fn()
+    const recorders: EventTarget[] = []
+    const start = vi.fn().mockImplementationOnce(() => { throw new Error('Recorder failed') })
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } })
+    vi.stubGlobal('window', globalThis)
+    vi.stubGlobal('MediaRecorder', class extends EventTarget {
+      static isTypeSupported() { return true }
+      constructor() {
+        super()
+        recorders.push(this)
+      }
+      start = start
+    })
+    try {
+      await expect(startMicrophoneRecording(onAudio, onError)).rejects.toThrow('Recorder failed')
+      expect(stop).toHaveBeenCalledOnce()
+      await startMicrophoneRecording(onAudio, onError)
+      recorders[1].dispatchEvent(new Event('error'))
+      recorders[1].dispatchEvent(new Event('stop'))
+      expect(onError).toHaveBeenCalledOnce()
+      expect(onAudio).not.toHaveBeenCalled()
+      expect(stop.mock.calls.length).toBeGreaterThan(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('encodes valid 16 kHz mono 16-bit PCM WAV headers', async () => {
     const samples = new Float32Array(1600)
     samples[0] = 0.5

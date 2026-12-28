@@ -5,6 +5,9 @@ import { loadConfig } from '../src/config.js'
 import { createSarvamAdapter } from '../src/integrations/sarvam.js'
 import { ApiError } from '../src/middleware/security.js'
 import { validatePcmWav } from '../src/sense/wav.js'
+import { createSenseService } from '../src/sense/service.js'
+import { createAiGuards } from '../src/middleware/security.js'
+import { EventEmitter } from 'node:events'
 
 function makeTestWav(samplesCount = 1600, sampleRate = 16_000, channels = 1, bits = 16) {
   const blockAlign = channels * (bits / 8)
@@ -63,6 +66,8 @@ describe('WAV validation', () => {
     assert.throws(() => validatePcmWav(makeTestWav(1600, 44_100)), { code: 'INVALID_AUDIO' })
     assert.throws(() => validatePcmWav(makeTestWav(1600, 16_000, 2)), { code: 'INVALID_AUDIO' })
     assert.throws(() => validatePcmWav(makeTestWav(16_000 * 31)), { code: 'INVALID_AUDIO' })
+    assert.throws(() => validatePcmWav(Buffer.concat([makeTestWav(), Buffer.from('extra')])), { code: 'INVALID_AUDIO' })
+    assert.equal(validatePcmWav(makeTestWav(16_000 * 30)).durationSeconds, 30)
   })
 })
 
@@ -226,7 +231,103 @@ describe('Express AI gateway', () => {
     })
   })
 
-  it('enforces daily budget and rate limit', async () => {
+  it('validates spoken language and passes it only to STT, independently of response language', async () => {
+    const config = testConfig()
+    const calls = []
+    const sarvam = createSarvamAdapter(config, async (url, options) => {
+      if (url.endsWith('/speech-to-text')) {
+        calls.push(options.body.get('language_code'))
+        return Response.json({ transcript: 'ଆଜି ଭୋଜନ' })
+      }
+      const { messages } = JSON.parse(options.body)
+      assert.match(messages[0].content, /UI language: Tamil/)
+      assert.equal(messages[1].content, 'ଆଜି ଭୋଜନ')
+      return Response.json({ choices: [{ message: { content: '{"status":"unsupported"}' } }] })
+    })
+    await withServer(createApp({ config, sarvam }), async base => {
+      for (const spokenLanguage of ['xx', 'od', undefined]) {
+        const form = new FormData()
+        form.append('audio', new Blob([makeTestWav()]), 'voice.wav')
+        form.append('language', 'ta')
+        form.append('consent', 'true')
+        if (spokenLanguage) form.append('spokenLanguage', spokenLanguage)
+        const response = await fetch(`${base}/api/v1/sense/voice`, { method: 'POST', body: form })
+        assert.equal(response.status, spokenLanguage === 'xx' ? 400 : 200)
+      }
+    })
+    assert.deepEqual(calls, ['od-IN', null])
+  })
+
+  it('withholds ambiguous spoken rupee ranges without splitting them into drafts', async () => {
+    let transcript
+    let calls = 0
+    const service = createSenseService({
+      transcribeAudio: async () => ({ transcript }),
+      classifyAndExtract: async () => { calls++; return { status: 'unsupported' } },
+    }, testConfig())
+    const request = { wavBuffer: makeTestWav(), language: 'mr' }
+    for (transcript of ['आज मैं दोपहर के 60-50 रुपये खर्च किए।', 'Lunch ₹५०–₹६०', '50 - 60 rupees']) {
+      assert.deepEqual(await service.handleVoice(request), {
+        status: 'needs_clarification', missingFields: ['amount'], transcript,
+      })
+    }
+    assert.equal(calls, 0)
+    transcript = '2026-12-28 lunch ₹50 and tea ₹20'
+    await service.handleVoice(request)
+    assert.equal(calls, 1)
+  })
+
+  it('releases capacity once, limits clients independently and resets quota at UTC midnight', () => {
+    let now = Date.parse('2026-12-28T23:50:00Z')
+    const config = loadConfig({ SARVAM_API_KEY: 'test' })
+    const guards = createAiGuards(config, () => now)
+    function request(ip) {
+      const response = new EventEmitter()
+      guards.preCheck({ ip }, response, error => { if (error) throw error })
+      return response
+    }
+    const active = Array.from({ length: 4 }, () => request('a'))
+    assert.throws(() => request('b'), { code: 'RATE_LIMITED' })
+    active[0].emit('finish')
+    active[0].emit('close')
+    const replacement = request('b')
+    assert.throws(() => request('c'), { code: 'RATE_LIMITED' })
+    replacement.emit('close')
+    for (const response of active) response.emit('close')
+    for (let i = 4; i < 10; i++) request('a').emit('finish')
+    assert.throws(() => request('a'), { code: 'RATE_LIMITED' })
+    request('b').emit('finish')
+    now += 300_000
+    request('a').emit('finish')
+    guards.reserveBudget(99)
+    assert.throws(() => guards.reserveBudget(2), { code: 'AI_BUDGET_EXHAUSTED' })
+    guards.reserveBudget(1)
+    now += 300_000
+    guards.reserveBudget(100)
+  })
+
+  it('rejects unconsented, oversized and over-budget voice before transcription', async () => {
+    let calls = 0
+    const config = testConfig({ dailyBudget: 1, maxInFlight: 1 })
+    const sarvam = { transcribeAudio: async () => { calls++ } }
+    await withServer(createApp({ config, sarvam }), async base => {
+      for (const [audio, consent, expected] of [
+        [makeTestWav(), 'false', 'CONSENT_REQUIRED'],
+        [Buffer.alloc(config.maxAudioBytes + 1), 'true', 'PAYLOAD_TOO_LARGE'],
+        [makeTestWav(), 'true', 'AI_BUDGET_EXHAUSTED'],
+      ]) {
+        const body = new FormData()
+        body.append('language', 'en')
+        body.append('consent', consent)
+        body.append('audio', new Blob([audio]), 'audio.wav')
+        const response = await fetch(base + '/api/v1/sense/voice', { method: 'POST', body })
+        assert.equal((await response.json()).error.code, expected)
+      }
+      assert.equal(calls, 0)
+    })
+  })
+
+  it('enforces daily budget', async () => {
     const sarvam = {
       transcribeAudio: async () => ({ transcript: 'hi' }),
       classifyAndExtract: async () => ({ status: 'unsupported' }),
@@ -252,6 +353,55 @@ describe('Express AI gateway', () => {
 })
 
 describe('Sarvam adapter safety', () => {
+  it('stops on invalid speech, excessive responses, timeouts or outages', async () => {
+    for (const [reply, code] of [
+      [() => Response.json({ transcript: ' ' }), 'TRANSCRIPT_EMPTY'],
+      [() => Response.json({ transcript: 'a'.repeat(2001) }), 'AI_INVALID_RESPONSE'],
+      [() => new Response('a'.repeat(65537)), 'AI_INVALID_RESPONSE'],
+      [() => { throw new DOMException('timeout', 'TimeoutError') }, 'AI_TIMEOUT'],
+      [() => new Response('', { status: 503 }), 'AI_UNAVAILABLE'],
+    ]) {
+      let calls = 0
+      const config = testConfig()
+      const adapter = createSarvamAdapter(config, async url => {
+        calls++
+        assert.ok(url.endsWith('/speech-to-text'))
+        return reply()
+      })
+      const service = createSenseService(adapter, config)
+      await assert.rejects(service.handleVoice({ wavBuffer: makeTestWav(), language: 'en' }), { code })
+      assert.equal(calls, 1)
+    }
+  })
+
+  it('withholds incomplete batches, rejects non-text labels and enforces ten drafts', async () => {
+    const draft = { date: 'today', type: 'expense', amountPaise: 5000, description: 'Tea' }
+    async function extract(drafts) {
+      const content = JSON.stringify({ status: 'recognized', intent: 'add_transactions', drafts })
+      const adapter = createSarvamAdapter(testConfig(), async () => Response.json({ choices: [{ message: { content } }] }))
+      return adapter.classifyAndExtract('tea', 'en', '2026-12-28')
+    }
+    assert.deepEqual(await extract([draft, { ...draft, date: null, type: null, amountPaise: null, description: '' }]),
+      { status: 'needs_clarification', missingFields: ['amount', 'date', 'type', 'description_or_category'] })
+    await assert.rejects(extract([draft, { ...draft, description: { text: 'Tea' } }]), { code: 'AI_INVALID_RESPONSE' })
+    assert.equal((await extract(Array(10).fill(draft))).drafts.length, 10)
+    await assert.rejects(extract(Array(11).fill(draft)), { code: 'AI_INVALID_RESPONSE' })
+  })
+
+  it('asks for the missing amount instead of offering a partial batch or a zero purchase', async () => {
+    const draft = { date: 'today', type: 'expense', description: 'Lunch', amountPaise: 15000 }
+    for (const output of [
+      { intent: 'add_transactions', drafts: [draft, { ...draft, amountPaise: 0 }] },
+      { intent: 'evaluate_purchase', amountPaise: 0 },
+    ]) {
+      const content = JSON.stringify({ status: 'recognized', ...output })
+      const adapter = createSarvamAdapter(testConfig(), async () =>
+        Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] }))
+      const result = await adapter.classifyAndExtract('Lunch', 'ta', '2026-12-28')
+      assert.deepEqual(result, { status: 'needs_clarification', missingFields: ['amount'] })
+    }
+  })
+
   it('keeps auto-detection separate from response language and resolves explicit today in a batch', async () => {
     const config = testConfig()
     const draft = { type: 'expense', date: ' Today ', description: 'चहा', amountPaise: 3500 }

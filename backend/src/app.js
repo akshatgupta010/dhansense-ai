@@ -34,7 +34,7 @@ export function createApp({ config, sarvam, clock } = {}) {
       fileSize: config.maxAudioBytes,
       files: 1,
       fields: 3,
-      parts: 4,
+      parts: 5,
     },
   })
 
@@ -120,6 +120,7 @@ export function createApp({ config, sarvam, clock } = {}) {
         const data = await sense.handleVoice({
           wavBuffer,
           language: parsed.data.language,
+          spokenLanguage: parsed.data.spokenLanguage,
           signal: controller.signal,
         })
         logRequest(req, 200)

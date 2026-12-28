@@ -65,8 +65,10 @@ function toEditableDrafts(drafts: SenseDraft[]): EditableDraft[] {
 
 export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpenProfile }: Props) {
   const [language, setLanguage] = useState<SenseLanguage>('en')
+  const [spokenLanguage, setSpokenLanguage] = useState<SenseLanguage | ''>('')
   const [mode, setMode] = useState<'text' | 'voice'>('text')
   const [text, setText] = useState('')
+  const [editingTranscript, setEditingTranscript] = useState(false)
   const [consent, setConsent] = useState(false)
   const [recording, setRecording] = useState(false)
   const [requestingMic, setRequestingMic] = useState(false)
@@ -122,7 +124,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     setError(null)
     setResult(null)
     try {
-      const response = await submitSenseVoice(wavBlob, lang)
+      const response = await submitSenseVoice(wavBlob, lang, spokenLanguage || undefined)
       applyResult(response, 'ai_voice')
     } catch (cause) {
       setError(requestError(cause))
@@ -139,7 +141,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       const wav = await convertBlobToWav16kMono(rawBlob)
       setWavClip({ blob: wav, label: `WAV · ${Math.max(1, Math.round(wav.size / 1024))} KB` })
       if (consentRef.current) {
-        const response = await submitSenseVoice(wav, languageRef.current)
+        const response = await submitSenseVoice(wav, languageRef.current, spokenLanguage || undefined)
         applyResult(response, 'ai_voice')
       }
     } catch (cause) {
@@ -163,6 +165,10 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       const session = await startMicrophoneRecording((rawBlob) => {
         sessionRef.current = null
         void processRecordedBlob(rawBlob)
+      }, () => {
+        sessionRef.current = null
+        setRecording(false)
+        setError('audioError')
       })
       if (micRequestRef.current !== request) {
         session.cancel()
@@ -201,6 +207,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     if (!file) return
     const request = Symbol()
     audioRequestRef.current = request
+    setWavClip(null)
     setError(null)
     setResult(null)
     setBusy(true)
@@ -245,7 +252,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
     setResult(null)
     try {
       const response = await submitSenseText(trimmed, language)
-      applyResult(response, 'ai_text')
+      applyResult(response, editingTranscript ? 'ai_voice' : 'ai_text')
     } catch (cause) {
       setError(requestError(cause))
     } finally {
@@ -297,6 +304,7 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
       setResult(null)
       setDrafts([])
       setText('')
+      setEditingTranscript(false)
       setWavClip(null)
     } catch {
       setError('saveError')
@@ -356,18 +364,32 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
                 <input type="text" value={text} maxLength={2000} disabled={busy}
                   id="sense-message"
                   placeholder={t.sample}
-                  onChange={(event) => { setText(event.target.value); setError(null) }} />
+                  onChange={(event) => {
+                    setText(event.target.value)
+                    if (!event.target.value.trim()) setEditingTranscript(false)
+                    setError(null)
+                  }} />
                 <button type="submit" className="primary" disabled={busy || !consent || !text.trim()}>
                   {busy ? t.working : t.analyze}
                 </button>
               </div>
               <button type="button" className="sense-chip" disabled={busy}
-                onClick={() => { setText(t.sample); setError(null) }}>
+                onClick={() => { setText(t.sample); setEditingTranscript(false); setError(null) }}>
                 {t.example}: “{t.sample}”
               </button>
             </>
           ) : (
             <div className="sense-voice-row">
+              <label className="sense-language">
+                {t.spokenLanguage}
+                <select value={spokenLanguage} disabled={busy || recording || requestingMic}
+                  onChange={event => setSpokenLanguage(event.target.value as SenseLanguage | '')}>
+                  <option value="">{t.autoDetect}</option>
+                  {languages.map(code => (
+                    <option key={code} value={code} lang={languageTag(code)}>{messages[code].name}</option>
+                  ))}
+                </select>
+              </label>
               {recording ? (
                 <>
                   <button type="button" className="danger" onClick={() => void stopRecording()}>
@@ -426,6 +448,17 @@ export function SensePanel({ snapshot, today, onSaveDrafts, onOpenManual, onOpen
             <div className="sense-transcript">
               <span>{t.transcript} · Sarvam Saaras v4</span>
               <bdi>{result.transcript}</bdi>
+              <button type="button" className="text-button" disabled={saving || busy || recording || requestingMic}
+                onClick={() => {
+                  setText(result.transcript ?? '')
+                  setEditingTranscript(true)
+                  setDrafts([])
+                  setResult(null)
+                  setMode('text')
+                  setConsent(false)
+                  setError(null)
+                  requestAnimationFrame(() => document.getElementById('sense-message')?.focus())
+                }}>{t.editTranscript}</button>
             </div>
           )}
 

@@ -85,7 +85,10 @@ export class SenseApiError extends Error {
 }
 
 function apiBaseUrl() {
-  const configured = import.meta.env.VITE_API_BASE_URL as string | undefined
+  const configured = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (import.meta.env.PROD && !configured) {
+    throw new SenseApiError('AI_DISABLED', 'Sense AI is disabled.')
+  }
   return (configured || 'http://localhost:5000').replace(/\/+$/, '')
 }
 
@@ -117,9 +120,10 @@ async function parseResponse(response: Response): Promise<SenseResult> {
 }
 
 export async function submitSenseText(text: string, language: SenseLanguage): Promise<SenseResult> {
+  const base = apiBaseUrl()
   let response: Response
   try {
-    response = await fetch(`${apiBaseUrl()}/api/v1/sense/text`, {
+    response = await fetch(`${base}/api/v1/sense/text`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: text.trim(), language, consent: true }),
@@ -130,15 +134,17 @@ export async function submitSenseText(text: string, language: SenseLanguage): Pr
   return parseResponse(response)
 }
 
-export async function submitSenseVoice(wavBlob: Blob, language: SenseLanguage): Promise<SenseResult> {
+export async function submitSenseVoice(wavBlob: Blob, language: SenseLanguage, spokenLanguage?: SenseLanguage): Promise<SenseResult> {
+  const base = apiBaseUrl()
   const form = new FormData()
   form.append('audio', wavBlob, 'recording.wav')
   form.append('language', language)
+  if (spokenLanguage) form.append('spokenLanguage', spokenLanguage)
   form.append('consent', 'true')
 
   let response: Response
   try {
-    response = await fetch(`${apiBaseUrl()}/api/v1/sense/voice`, {
+    response = await fetch(`${base}/api/v1/sense/voice`, {
       method: 'POST',
       body: form,
     })
