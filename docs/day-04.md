@@ -1,5 +1,7 @@
 # Day 4 — Sense AI and the first deployed workflow
 
+**28 December 2026 — First deployed pass complete.** [Open DhanSense](https://dhansense-ai.vercel.app) · [Extraction results](./day-04-section-02-plan.md) · [Language and privacy results](./day-04-section-04-plan.md) · [Deployment evidence and Day 5 handoff](./day-04-section-06-plan.md). Speech tests used synthetic recordings, not human speakers.
+
 **Plan · 8 hours.** Build on the existing voice and text integration and the [Day 3 handoff](./day-03-section-05-plan.md). Follow the [PRD](./prd.md) and [backend design](./backend-design.md). The goal is a deployed workflow where users can review a spoken expense, confirm it locally, and ask a purchase or runway question. The model interprets the request; the browser calculates the answer.
 
 ## 1. Audit the existing AI integration — 45 min

@@ -48,7 +48,7 @@ Based on revision `dfbda5f` plus a gateway clarification fix: a zero amount plac
 | Punjabi | Yes | Fail: unsupported | Pass |
 | Odia | Yes | Fail: wrong amount | Pass |
 
-Do not claim nine verified voice languages. Retest with native speakers before scaling the voice batch. Fluent-speaker copy review, the 180-request evaluation and public deployment are not complete.
+Do not claim nine verified voice languages. Retest with native speakers before scaling the voice batch. Fluent-speaker copy review and the 180-request evaluation are not complete. [Public deployment](./day-04-section-06-plan.md) subsequently passed the English/Hindi and Hinglish smoke checks.
 
 ## 1. Language scope and rollout
 

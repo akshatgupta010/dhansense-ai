@@ -1,6 +1,30 @@
 # Day 4 · Section 4 — Validate languages, privacy and failure handling
 
-**Status:** Plan only · **Timebox:** 60 minutes. Expands [Day 4 §4](./day-04.md#4-validate-languages-privacy-and-failure-handling--1-h) using the [PRD](./prd.md) (AC-08/09/21/22/25 and the evaluation targets) and [backend design](./backend-design.md) (§§9–12, 14). Test the existing [extraction](./day-04-section-02-plan.md) and [explanation](./day-04-section-03-plan.md) paths before deployment; this section does not deploy or enable public AI.
+**Status:** Implemented and verified · 28 December 2026 · **Timebox:** 60 minutes. Expands [Day 4 §4](./day-04.md#4-validate-languages-privacy-and-failure-handling--1-h) using the [PRD](./prd.md) (AC-08/09/21/22/25 and the evaluation targets) and [backend design](./backend-design.md) (§§9–12, 14). Test the existing [extraction](./day-04-section-02-plan.md) and [explanation](./day-04-section-03-plan.md) paths before deployment; this section does not deploy or enable public AI.
+
+### Verification — 28 December 2026
+
+**Pass for the Day 4 synthetic targets.** Local Express with live Saaras v4 and Sarvam 105B, business date fixed to 2026-12-28 IST. The isolated evaluation used a 35-request window and unchanged 100-unit budget; production settings were not relaxed. Voice used 15 distinct 16 kHz Bulbul v3 synthetic WAVs (Ritu/Shubh), auto-detection, no speech hint. Bulbul was a fixture generator only. Output language: Hindi for Hindi; English otherwise.
+
+| Input | Text intents | Text fields | Voice intents | Voice fields |
+| --- | ---: | ---: | ---: | ---: |
+| English | 7/7 | 12/12 | 5/5 | 8/8 |
+| Hindi | 7/7 | 12/12 | 5/5 | 12/12 |
+| Hinglish | 6/6 | 20/20 | 5/5 | 12/12 |
+| Total | 20/20 | 44/44 | 15/15 | 32/32 |
+
+Pair drafts in utterance order. Score India date, type, exact paise and relevant item label per expected draft, counting absent fields as misses. No missing or extra drafts. Purchase checks required the right price, explanations the right topic, and clarifications the expected field (additional fields did not fail the case). First pass: 30/32 voice fields; both Hinglish batch labels were in Devanagari rather than requested English. Clarified the prompt and reran the same 35 cases; table shows the rerun. This is a regression set, not independent accuracy data.
+
+| IDs | Synthetic inputs and expected outcomes (first 15 also spoken) |
+| --- | --- |
+| 01–05 English | Lunch ₹50 today; taxi ₹120 yesterday; shoes ₹3,000 purchase; lasts until payday → runway; tea without price → amount |
+| 06–10 Hindi | Tea ₹30 today; petrol ₹200 + lunch ₹150 today; shoes ढाई हजार → ₹2,500 purchase; spendable funds; joke → unsupported |
+| 11–15 Hinglish | “Aaj petrol pe 200 aur lunch pe 150 rupaye kharch kiye”; completed bus ₹40 yesterday; headphones ₹1,500 purchase; payday runway; lunch without price → amount |
+| 16–20 text only | English coffee ₹49.50 today and bitcoin request (unsupported); Hindi missing meal amount and ambiguous bus date; Hinglish tea ₹२० + bus ₹४० today |
+
+**Privacy and recovery:** Injected adapter checks covered consent, disabled AI, malformed/oversized output, empty speech, timeout, outage, capacity release, rate window and UTC budget rollover. A synthetic typed runway question made one extraction call with only system context and the question, no STT or narration. No key found in the tracked files, local build or deployed JS. Sampled Render application logs contained operational metadata, not test payloads. See [deployed checks](./day-04-section-06-plan.md) for browser results.
+
+**Not verified:** Natural speech and fluent review for the [nine additions](./sense-ai-language-expansion-plan.md) remain separate. Day 5 owner: demo team; record consented human clips, compare transcript and draft against expected values, and retain misses separately from synthetic results.
 
 ## 1. Measure language behavior — 25 min
 

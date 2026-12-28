@@ -1,6 +1,14 @@
 # Day 4 · Section 2 — Refine voice and text extraction
 
-**Status:** Plan only · **Timebox:** 90 minutes. Expands [Day 4 §2](./day-04.md#2-refine-voice-and-text-extraction--1-h-30-min), following the [PRD](./prd.md) (AC-08/09/22) and [backend design](./backend-design.md) (§§9–12). Use the [Section 1 audit](./day-04-section-01-plan.md) to prioritize gaps rather than rebuild the existing integration.
+**Status:** Implemented and verified · 28 December 2026 · **Timebox:** 90 minutes. Expands [Day 4 §2](./day-04.md#2-refine-voice-and-text-extraction--1-h-30-min), following the [PRD](./prd.md) (AC-08/09/22) and [backend design](./backend-design.md) (§§9–12). Use the [Section 1 audit](./day-04-section-01-plan.md) to prioritize gaps rather than rebuild the existing integration.
+
+### Verification — 28 December 2026
+
+Release `5b4e6da` passed AC-08/09/22 on the [deployed app](https://dhansense-ai.vercel.app), with additional injected failures in the [gateway suite](../backend/tests/gateway.test.js).
+
+- **Live:** The typed and synthetic spoken Hinglish petrol/lunch example returned two expenses (20,000 and 15,000 paise). The voice run showed a transcript and both dates were 2026-12-28 IST. Editing petrol to ₹201, deselecting lunch and confirming added exactly one `ai_voice` row after reload. A separate typed batch and English/Hindi voice drafts were discarded without saving. Missing tea amount requested clarification.
+- **Browser:** In disposable Edge sessions, selecting a WAV or declining consent made no request. The simulated microphone auto-stopped at 30 seconds, released its track, and produced a 938 KB WAV without transmission. Denied microphone access left upload usable. Mocked transcript correction cleared stale drafts, required renewed consent and retained voice provenance; backup contained the confirmed entry but not the synthetic transcript.
+- **Gateway:** Reject malformed WAV lengths, oversized input, invalid label types and batches over ten. Missing fields withhold the whole batch. Input ranges such as “60-50 रुपये” request clarification rather than multiple drafts. See [Section 4](./day-04-section-04-plan.md) for measured results and limitations.
 
 ## 1. Verify browser input and consent — 20 min
 
