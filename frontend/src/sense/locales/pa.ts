@@ -1,4 +1,7 @@
 export default {
+  spokenLanguage: 'ਬੋਲੀ ਗਈ ਭਾਸ਼ਾ',
+  autoDetect: 'ਆਪਣੇ ਆਪ ਪਛਾਣੋ',
+  editTranscript: 'ਲਿਖਤ ਸੋਧੋ',
   name: 'ਪੰਜਾਬੀ',
   language: 'ਜਵਾਬ ਦੀ ਭਾਸ਼ਾ',
   guide: 'ਖਰਚੇ ਲਿਖੋ, ਪੁੱਛੋ ਕਿ ਖਰੀਦ ਬਜਟ ਵਿੱਚ ਹੈ ਜਾਂ ਪੈਸੇ ਕਿੰਨੇ ਦਿਨ ਚੱਲਣਗੇ।',

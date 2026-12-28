@@ -110,7 +110,7 @@ export function logRequest(req, status, errorCode) {
   // Operational metadata only — never log prompts, audio, transcripts, headers, or keys.
   const entry = {
     requestId: req.requestId,
-    route: req.route?.path || req.path,
+    route: req.route?.path || 'unmatched',
     method: req.method,
     status,
     ...(errorCode ? { errorCode } : {}),

@@ -1,4 +1,7 @@
 export default {
+  spokenLanguage: 'બોલવાની ભાષા',
+  autoDetect: 'આપમેળે ઓળખો',
+  editTranscript: 'લખાણ સુધારો',
   name: 'ગુજરાતી',
   language: 'જવાબની ભાષા',
   guide: 'ખર્ચ નોંધો, ખરીદી પરવડશે કે પૈસા કેટલા દિવસ ચાલશે તે પૂછો.',

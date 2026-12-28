@@ -14,6 +14,7 @@ async function readBoundedText(response, maxBytes) {
       if (done) break
       total += value.byteLength
       if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
         throw new ApiError(502, 'AI_INVALID_RESPONSE', 'Received an oversized response from the AI service.')
       }
       chunks.push(Buffer.from(value))
@@ -36,7 +37,7 @@ function buildSystemPrompt(today, language) {
     '   - Never convert foreign currencies (USD, EUR, etc.) into INR; return status="unsupported" or needs_clarification.',
     '   - Allowed types: "income", "expense", "refund", "transfer_in", "transfer_out".',
     '   - Use the literal "today" for explicit today in any language, including every expense covered by that date in a batch. Resolve other unambiguous dates to YYYY-MM-DD. Interpret "kal" as yesterday only for a clearly completed past payment.',
-    '   - Every draft needs date, type, amountPaise, and at least description or category (merchant optional). Use the UI language for concise descriptions and category labels.',
+    '   - Every draft needs date, type, amountPaise, and at least description or category (merchant optional). Translate common item descriptions and category labels into the UI language, even when the transcript uses a different script. For English UI, use English words in Latin script. Never translate merchant names.',
     '   - If a transaction date is missing or genuinely ambiguous (or future-dated), return status="needs_clarification" with missingFields containing "date". Clear logging phrases like "spent 200 on lunch today" or "aaj petrol pe 200" clearly indicate today.',
     '   - If amount, type/direction, or description/category is missing (including vague words like "some money" in any language), NEVER guess, invent a value, or set amountPaise to 0. Return status="needs_clarification" with the relevant missingFields from ["amount","date","type","description_or_category","topic"].',
     '   - Pending/failed payments or future bills are NOT completed transactions; return status="unsupported".',
@@ -81,11 +82,12 @@ function parseJsonStrict(text) {
 }
 
 export function createSarvamAdapter(config, fetchImpl = fetch) {
-  async function transcribeAudio(wavBuffer, parentSignal) {
+  async function transcribeAudio(wavBuffer, parentSignal, spokenLanguage) {
     const form = new FormData()
     form.append('file', new Blob([wavBuffer], { type: 'audio/wav' }), 'recording.wav')
     form.append('model', config.sttModel)
     form.append('mode', 'transcribe')
+    if (spokenLanguage) form.append('language_code', `${spokenLanguage}-IN`)
 
     let response
     let rawText
@@ -168,7 +170,7 @@ export function createSarvamAdapter(config, fetchImpl = fetch) {
 
     const payload = parseJsonStrict(rawText)
     const choice = payload?.choices?.[0]
-    if (!choice || choice.finish_reason === 'length' || typeof choice?.message?.content !== 'string') {
+    if (!choice || (choice.finish_reason != null && choice.finish_reason !== 'stop') || typeof choice?.message?.content !== 'string') {
       throw new ApiError(502, 'AI_INVALID_RESPONSE', 'The AI response was incomplete or invalid.')
     }
 

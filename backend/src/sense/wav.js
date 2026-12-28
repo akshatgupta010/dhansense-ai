@@ -21,8 +21,8 @@ export function validatePcmWav(buffer) {
     throw new ApiError(422, 'INVALID_AUDIO', 'Audio must be a valid RIFF/WAVE file.')
   }
   const riffSize = buffer.readUInt32LE(4)
-  if (riffSize + 8 > buffer.length) {
-    throw new ApiError(422, 'INVALID_AUDIO', 'Audio file appears truncated.')
+  if (riffSize + 8 !== buffer.length) {
+    throw new ApiError(422, 'INVALID_AUDIO', 'Audio length does not match its WAV header.')
   }
 
   const end = riffSize + 8
@@ -62,7 +62,7 @@ export function validatePcmWav(buffer) {
     offset = chunkEnd + (chunkSize % 2)
   }
 
-  if (!fmt || dataBytes === null) {
+  if (offset !== end || !fmt || dataBytes === null) {
     throw new ApiError(422, 'INVALID_AUDIO', 'WAV file is missing required format or data chunks.')
   }
   if (

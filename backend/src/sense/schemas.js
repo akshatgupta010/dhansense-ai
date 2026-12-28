@@ -40,6 +40,7 @@ export const textRequestSchema = z.strictObject({
 
 export const voiceFieldsSchema = z.strictObject({
   language: responseLanguage,
+  spokenLanguage: responseLanguage.optional(),
   consent: z.literal('true'),
 })
 
@@ -115,29 +116,32 @@ export function normalizeModelResult(raw, today) {
   }
 
   if (raw.intent === 'add_transactions') {
-    const drafts = Array.isArray(raw.drafts)
-      ? raw.drafts.map((draft) => {
-          if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return draft
-          const date = typeof draft.date === 'string' && draft.date.trim().toLowerCase() === 'today'
-            ? today
-            : draft.date
-          const clean = { date, type: draft.type, amountPaise: draft.amountPaise }
-          if (draft.description !== null && draft.description !== undefined && String(draft.description).trim() !== '') {
-            clean.description = String(draft.description).trim()
-          }
-          if (draft.merchant !== null && draft.merchant !== undefined && String(draft.merchant).trim() !== '') {
-            clean.merchant = String(draft.merchant).trim()
-          }
-          if (draft.category !== null && draft.category !== undefined && String(draft.category).trim() !== '') {
-            clean.category = String(draft.category).trim()
-          }
-          return clean
-        })
-      : raw.drafts
+    if (!Array.isArray(raw.drafts) || raw.drafts.length > 10) return raw
+    const missing = new Set()
+    const drafts = []
+    for (const draft of raw.drafts) {
+      if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return raw
+      const date = typeof draft.date === 'string' && draft.date.trim().toLowerCase() === 'today'
+        ? today : draft.date
+      const clean = { date, type: draft.type, amountPaise: draft.amountPaise }
+      for (const key of ['description', 'merchant', 'category']) {
+        const value = draft[key]
+        if (value == null || (typeof value === 'string' && !value.trim())) continue
+        clean[key] = value
+      }
+      if (clean.amountPaise == null || clean.amountPaise === 0) missing.add('amount')
+      if (date == null || date === '') missing.add('date')
+      if (clean.type == null || clean.type === '') missing.add('type')
+      if (clean.description === undefined && clean.category === undefined) missing.add('description_or_category')
+      drafts.push(clean)
+    }
+    // Never return a partial batch when any row needs user input.
+    if (missing.size) return { status: 'needs_clarification', missingFields: [...missing] }
     return { status: 'recognized', intent: 'add_transactions', drafts }
   }
 
   if (raw.intent === 'evaluate_purchase') {
+    if (raw.amountPaise == null || raw.amountPaise === 0) return { status: 'needs_clarification', missingFields: ['amount'] }
     return { status: 'recognized', intent: 'evaluate_purchase', amountPaise: raw.amountPaise }
   }
 

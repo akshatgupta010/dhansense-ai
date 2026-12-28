@@ -1,4 +1,7 @@
 export default {
+  spokenLanguage: 'Spoken language',
+  autoDetect: 'Auto-detect',
+  editTranscript: 'Edit transcript as text',
   name: 'English',
   language: 'Response language',
   guide: 'Log expenses, check a purchase or ask how long your money will last.',

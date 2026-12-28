@@ -4,7 +4,7 @@
 
 DhanSense-AI is a local-first, multilingual personal finance assistant being built for the **Sarvam Year-End Hackathon** under the *Save More Money* track. It is designed to help students and young adults understand the consequences of purchases, manage their money until their next income date, and identify potentially avoidable expenses.
 
-> **Development status:** Day 4 (pre-deployment) — Dark-first UI, onboarding, isolated sample data, local ledger, bills, SpendGuard, MoneyRunway, MoneyLeak, CSV import, backup/restore, and **Sense AI** (`saaras:v4` + `sarvam-105b`, 11 response languages) are implemented locally. Live voice verification for the 9 newly added locales, public deployment, and final demo checks remain.
+> **Day 4 deployed:** [Open DhanSense](https://dhansense-ai.vercel.app) · [Gateway health](https://dhansense-ai-gateway.onrender.com/health) · [Verification and handoff](./docs/day-04-section-06-plan.md). The consented voice-to-ledger workflow and typed purchase checks passed on production. Real-speaker validation and final demo checks remain.
 
 ## The Problem
 
@@ -89,11 +89,11 @@ Sense AI transcribes the clip with `saaras:v4`, extracts two dated INR expense d
 
 **Current validation status:**
 - **Products integrated:** Only **Saaras (`saaras:v4`)** and **Sarvam 105B (`sarvam-105b`)** are integrated. Bulbul (TTS), Vision/Document AI, and Mayura/Translation API remain unimplemented P1 ideas — the 11-language UI uses local dictionaries plus `sarvam-105b` directly.
-- **`saaras:v4` (STT):** Verified live (`200 OK` in `192 ms` on the local check clip, auto-detected `en-IN`, confidence `0.937`). Live voice accuracy across the 9 newly added Indian languages (`mr`, `ta`, `bn`, `te`, `gu`, `kn`, `ml`, `pa`, `od`) has **not yet been verified** with recorded clips.
+- **`saaras:v4` (STT):** [Live synthetic checks](./docs/sense-ai-language-expansion-plan.md) passed for 9/9 clear lunch clips both with auto-detection and with an explicit spoken language. eSpeak clips still produced unreliable transcripts. Real speakers remain unverified.
 - **`sarvam-105b` (LLM):**
-  - Core prompts (English/Hindi/Hinglish): **9/9 passed** (`99–389 ms`), covering multi-expense extraction, purchase checks, runway/Hindi budget queries, missing-amount clarification, prompt injection, non-INR rejection, and out-of-scope rejection.
-  - 9 new Indian languages (initial live text batch): **9/9 passed** two-item expense batch extraction (`195–493 ms`, native-script descriptions, exact INR paise & date) and **9/9 passed** `₹2,500` purchase evaluation (`118–190 ms`); **7/9 passed** ambiguous/missing-amount clarification (`ta` and `ml` returned `amountPaise: 0`, which strict Zod validation safely rejected as `502 AI_INVALID_RESPONSE` with no draft saved). Marathi Indic digits (`₹२००` / `₹१५०`) and Hindi/Tamil/Odia runway queries also passed.
-- **UI language check:** Native-script dictionaries and local explanation templates pass automated checks for all 11 locales (with `od` mapped to `or-IN`). Native-speaker copy review and final 360 px visual checks for the new locales remain pending.
+  - [Day 4 English, Hindi and Hinglish evaluation](./docs/day-04-section-04-plan.md): 20/20 typed and 15/15 synthetic voice intents passed, with 44/44 text and 32/32 voice draft fields correct on the rerun.
+  - All nine additions passed the live text retest for two-item expenses, ₹2,500 purchases and missing-amount clarification (27/27). Zero placeholders now withhold the entire batch.
+- **UI language check:** Automated local finance checks and 360 px Edge workflows passed for all 11 locales. Native-speaker copy review remains pending.
 
 ### Gateway Endpoints
 
@@ -126,7 +126,7 @@ DhanSense-AI/
 │   │   ├── sense/                 # WAV recorder/encoder, API client, explanations, 11-locale dictionaries
 │   │   ├── features/              # Welcome, Overview, editors, SpendGuard, MoneyRunway, MoneyLeak, CSV, LocalData, Sense AI
 │   │   └── App.tsx
-│   ├── tests/                     # 135 Vitest domain, ingestion, storage & Sense AI tests
+│   ├── tests/                     # 137 Vitest domain, ingestion, storage & Sense AI tests
 │   └── package.json
 ├── data/
 │   └── sample-transactions.csv
@@ -219,7 +219,7 @@ npm --prefix frontend run build
 | Day 1 | PRD, architecture plan, repository, project initialization and API verification | Completed |
 | Day 2 | Financial profile, local storage, transactions, obligations, SpendGuard, CSV import, backup/restore | Completed |
 | Day 3 | MoneyRunway, MoneyLeak, shared planning base and financial rule tests | Completed |
-| Day 4 | Dark-first UI, onboarding, sample mode, 11-language Sense AI, live verification and deployment | In progress (live voice checks for 9 new locales & deployment pending) |
+| Day 4 | Dark-first UI, onboarding, sample mode, 11-language Sense AI, live verification and deployment | Deployed and verified with synthetic inputs |
 | Day 5 | End-to-end testing, security checks, final UI, documentation and demo | Planned |
 
 ### Progress Checklist
@@ -234,10 +234,11 @@ npm --prefix frontend run build
 - [x] Versioned JSON backup/export, validated restore preview, clear-data, and isolated sample mode
 - [x] Dark-first UI with welcome/onboarding, section navigation, and accessible dialogs
 - [x] Sense AI gateway & UI (`saaras:v4` + `sarvam-105b`) with 11 response languages and Indic-digit support
-- [x] Automated backend (9 tests) and frontend (135 tests) suites, ESLint, and production build passing
-- [ ] Live `saaras:v4` voice tests and native-speaker copy review for the 9 newly added locales
-- [ ] Tune Tamil/Malayalam vague-amount clarification (`amountPaise: 0` currently rejected safely as `502`)
-- [ ] Public deployment (Vercel + Render), CSP headers, real-user usability check, and final demo video
+- [x] Automated backend (16 tests) and frontend (137 tests) suites, ESLint, and production build passing
+- [ ] Real-speaker `saaras:v4` voice tests and native-speaker copy review for the 9 newly added locales
+- [x] Missing-amount clarification with no zero-value or partial drafts
+- [x] Vercel and Render deployment, frontend CSP, and live voice and purchase smoke tests
+- [ ] Real-user usability check and final demo video
 
 ## Privacy and Financial Safety
 
